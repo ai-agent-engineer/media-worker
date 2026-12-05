@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one text-erase job end to end: plate (old text erased from real pixels) + new overlay -> hosted mp4.
 
-Job-record mode (GitHub Actions, .github/workflows/erase.yml):
+Job-record mode (GitHub Actions erase.yml, removed 2026-12-05 with the caller's erase route; kept for a local re-run):
     run_job.py --job recXXXXXXXXXXXXXX --base appXXXXXXXXXXXXXX --table tblXXXXXXXXXXXXXX
     env AIRTABLE_TOKEN (read + write the job record), CREATOMATE_API_KEY (overlay renders), FAL_KEY (hosting)
     The record's Options field (JSON) holds `erase.spec` = an https URL of the job spec (below), or the spec itself.

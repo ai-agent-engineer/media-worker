@@ -1,7 +1,13 @@
-# text-erase-worker
+# media-worker
 
-Erases burned-in text from a video **without generated pixels** and lays a new text layer on top. Runs one job per
-GitHub Actions run (`.github/workflows/erase.yml`), started by the caller's automation through the API.
+The FÉMI media engines on GitHub Actions (end card swap, static fixes, playable loc, media jobs: `.github/workflows/`),
+one job per run, started by the caller's automation through the API. Renamed from creo-forge on 2026-12-05 (text-erase-worker
+before 2026-12-03).
+
+The text-erase engine below has no Action any more: `erase.yml` was removed on 2026-12-05, after the caller (FÉMI auto-loc)
+dropped its erase route. The engine code stays (other jobs share its helpers, and `worker/run_job.py --spec` runs it locally).
+
+Erases burned-in text from a video **without generated pixels** and lays a new text layer on top.
 
 ## The math (one frame)
 1. **Mask per letter, only inside known text zones** (times + rects): light letters = morphological top-hat
