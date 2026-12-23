@@ -18,7 +18,7 @@ A frame on which the line does not show (its strength is measured on every frame
     body = {"heal": 1, "source": URL, "times": [[a, b], ...]   when the line shows (seconds),
             "out": [[a, b], ...]                               the stretches wanted (the file spans first a .. last b),
             "rows": [y0, y1]                                   where to look for the line, in thousandths of the height}
-The answer's `heal`: {ok: true, t0, t1, fps, rows: [y0, y1] and cols: [x0, x1] in thousandths, left, healed} and an H.264 file of that
+The answer's `heal`: {ok: true, t0, t1, fps, size: [w, h] of the source, rows: [y0, y1] and cols: [x0, x1] in thousandths, left, healed} and an H.264 file of that
 strip from t0 (place it at rows / cols, trim_start = t - t0), or {ok: false, why} and that same JSON as the file, when the line cannot
 be told from its ground (LIMITS). `left` = how much of the line's pattern is still in the healed frames (0 = none, 1 = all)."""
 import json, math, os, re, subprocess
@@ -305,6 +305,6 @@ def render(body, files, out_path):
         return no(f'{n} of {n1 - n0} frames could be read')
     if left > LIMITS['left']:
         return no(f'{round(left * 100)} % of the line would still show')
-    return {'heal': {'ok': True, 't0': round(n0 / fps, 4), 't1': round((n0 + n) / fps, 4), 'fps': round(fps, 3), 'rows': [round(r0 / H * 1000, 3), round(r1 / H * 1000, 3)],
+    return {'heal': {'ok': True, 't0': round(n0 / fps, 4), 't1': round((n0 + n) / fps, 4), 'fps': round(fps, 3), 'size': [W, H], 'rows': [round(r0 / H * 1000, 3), round(r1 / H * 1000, 3)],
                      'cols': [round(c0 / W * 1000, 3), round(c1 / W * 1000, 3)], 'left': left, 'healed': len(seen), 'frames': n, 'samples': m['n']},
             'mime': 'video/mp4', 'format': 'mp4', 'width': c1 - c0, 'height': r1 - r0, 'seconds': round(n / fps, 3), 'bytes': os.path.getsize(out_path)}

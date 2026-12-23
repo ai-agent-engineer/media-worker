@@ -76,6 +76,7 @@ class Heal(unittest.TestCase):
         r, h = self.run_it(body())
         self.assertTrue(h['ok'], h)
         self.assertEqual((r['mime'], h['t0'], h['t1'], h['frames'], h['healed']), ('video/mp4', 0.5, 2.0, 45, 45))
+        self.assertEqual(h['size'], [W, H])
         y0, y1, x0, x1 = (round(v) for v in (h['rows'][0] / 1000 * H, h['rows'][1] / 1000 * H, h['cols'][0] / 1000 * W, h['cols'][1] / 1000 * W))
         self.assertTrue(y0 < LINE[0] and LINE[1] < y1 <= LINE[1] + 12 and x0 < 40 and x1 > 318, h)
         self.assertEqual((y0 % 2, y1 % 2, x0 % 2, x1 % 2, y1 - y0, x1 - x0), (0, 0, 0, 0, r['height'], r['width']))

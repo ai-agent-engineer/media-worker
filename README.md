@@ -293,7 +293,7 @@ in every frame, so both are fitted over ~110 frames of the line's time and the g
 solid strokes (2-3 px) are filled from the pixels next to them.
 - **In:** `source`, `times` (when the line shows; the longer and the more the picture changes, the better the fit), `out`
   (the stretches wanted), `rows` (where to look, in thousandths of the height). **Out:** an H.264 strip with only the
-  line's rows and columns, plus `heal: {ok, t0, t1, rows, cols, left}` that says where and when to lay it; pixels the line
+  line's rows and columns, plus `heal: {ok, t0, t1, size, rows, cols, left}` that says where and when to lay it; pixels the line
   does not touch are the source's own, and a frame without the line passes through untouched.
 - **Left alone** (`heal: {ok: false, why}`, `out` = that JSON): no constant light letters there, a ground as light as the
   letters in every frame, a line over 90 px tall, over 30 % of the line's pattern still there after healing, any error. The
