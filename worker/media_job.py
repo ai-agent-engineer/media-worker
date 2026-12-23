@@ -49,7 +49,7 @@ ID = {'job': r'rec[A-Za-z0-9]{14}', 'base': r'app[A-Za-z0-9]{14}', 'table': r'tb
 RUN_KEYS = ('state', 'run', 'at', 'secs', 'step', 'error', 'why', 'out', 'ran', 'seconds', 'expected', 'elements', 'sources',
             'peakDb', 'rmsDb', 'gainDb', 'bytes', 'dlSecs', 'outs', 'renders')
 KINDS = ('mix', 'batch')
-MAX_ITEMS = 40
+MAX_ITEMS = 60   # 40 until 2026-12-23: a 41-still job fell back to the slow way; 40 items take 33-57 s of the caller's 8 min
 # sources come from the caller's own providers only (fal storage, Creatomate's output bucket, WaveSpeed's media CDN, where the
 # recipe's clean copies live): a job record somebody edited by hand cannot make the runner fetch anything else
 HOSTS = re.compile(r'(?:[a-z0-9-]+\.)*(?:fal\.media|fal\.ai|backblazeb2\.com)|d2h7xmz5gqybh9\.cloudfront\.net')

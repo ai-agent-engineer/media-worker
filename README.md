@@ -276,7 +276,7 @@ on 2026-11-27. This job makes the same mix from the same body in about a minute 
 ### Stills and batches (`engine/stills.py`, job kind `batch`, 2026-11-27)
 The same recipe asks Creatomate for ~25 still images per run (16 source frames for its text read, contact sheets of up to
 32 tiles for its colour and pixel checks, 9 frames of the finished video for QA) and one voice sample per speaker: each
-one a slot in the same one-file queue. A `batch` job takes up to 40 bodies at once (`items: [{k, body}]`, audio bodies →
+one a slot in the same one-file queue. A `batch` job takes up to 60 bodies at once (40 until 2026-12-23; 40 take 33–57 s) (`items: [{k, body}]`, audio bodies →
 WAV, still bodies → their jpg / png), downloads every source once and answers `outs: [{k, out, …}]` in the items' order;
 one body the engines refuse makes the whole batch `refused` before anything is downloaded.
 - **Same as Creatomate, measured** on the 15 stills of one real run (8 full-frame jpg, 7 png sheets of 1-27 tiles from 3

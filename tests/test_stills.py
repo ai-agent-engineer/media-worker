@@ -11,7 +11,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'engine'))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'worker'))
-import stills  # noqa: E402
+import media_job, stills  # noqa: E402
 
 FPS, W, H, N = 30, 72, 128, 60          # 2 s, 9:16-ish frames
 URL = 'https://v3b.fal.media/files/x/clip.mp4'
@@ -141,6 +141,15 @@ class Stills(unittest.TestCase):
         self.assertIsNone(stills.sniff(p))
         with self.assertRaises(stills.Refused):
             stills.render(self.full(0.5), {URL: p}, os.path.join(self.tmp, 'y.jpg'))
+
+    def test_a_batch_holds_60_items(self):
+        # 40 until 2026-12-23: a job of 41 stills fell back to the slow way and lost its fine-print items with it
+        still = {'output_format': 'jpg', 'width': 72, 'height': 128, 'snapshot_time': 1,
+                 'elements': [{'type': 'video', 'source': 'https://v3b.fal.media/files/b/x/clip.mp4', 'fit': 'cover', 'time': 0}]}
+        self.assertEqual(len(media_job.batch_plan({'items': [{'k': n, 'body': still} for n in range(60)]})), 60)
+        for n in (0, 61):
+            with self.assertRaises(media_job.audiomix.Refused):
+                media_job.batch_plan({'items': [{'k': i, 'body': still} for i in range(n)]})
 
     def test_batch_local(self):
         # worker/media_job.py local mode: one still and one audio body in one batch, outputs in the items' order
