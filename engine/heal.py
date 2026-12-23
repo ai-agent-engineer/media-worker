@@ -43,7 +43,9 @@ KNOTS = (25.0, 130.0, 235.0)      # dark, middle and light ground
 WIDE = {'reach': 44, 'sigmas': (3, 4.5, 6.5, 9, 12, 16), 'shifts': (0, 2, 4, 7), 'step': 0.05, 'explains': 0.05, 'dark': 0.97, 'edge': 0.985}
 PAD = 24                  # context rows above and below the line
 MAX_OUT = 45.0            # s of output
+WIDER = 130               # the caller's rows may be off by so much (thousandths): looked at when the line is not whole in the rows given
 LIMITS = {'min_letters': 700, 'max_fill': 0.40, 'max_rows': 200, 'min_rows': 8, 'gap': 16, 'left': 0.3, 'contrast': 12.0, 'frames': 24}
+EDGE = 30                 # px: letters nearer than this to the end of the rows looked at may be half of the line only
 SHOWN = 0.5               # a frame shows the line when its strength is at least this
 
 
@@ -235,9 +237,9 @@ def _shadow(F, L, near, k):
     return wide if all_ > 0 and 1 - err / all_ >= WIDE['explains'] and wide.min() <= WIDE['dark'] else none
 
 
-def learn(F, k=1.0):
+def learn(F, k=1.0, more=(False, False)):
     """The line's model from sampled frames F (n, h, w, 3) of its time: {'a', 'b' (rows with context), 'M', 'S' (keep), 'add', 'off', 'T' (how far
-    a pixel computed back is trusted), 'wide', 'L', 'glass', 'n'} or {'why'}. k = frame width / 1080."""
+    a pixel computed back is trusted), 'wide', 'L', 'glass', 'n'} or {'why'}. k = frame width / 1080, more = whether the picture goes on above / below F."""
     n, h, w, _ = F.shape
     if n < LIMITS['frames']:
         return {'why': f'only {n} frames show the line'}
@@ -245,6 +247,8 @@ def learn(F, k=1.0):
     ln = _line(letters, k)
     if not ln or ln[2] < LIMITS['min_letters'] * k * k:
         return {'why': 'no constant light letters there'}
+    if (more[0] and ln[0] < EDGE * k) or (more[1] and ln[1] > h - EDGE * k):
+        return {'why': 'the line may go on past the rows looked at'}
     if not LIMITS['min_rows'] * k <= ln[1] - ln[0] <= LIMITS['max_rows'] * k:
         return {'why': f'the light pixels stand {ln[1] - ln[0]} rows tall: not a line of fine print'}
     cols = np.flatnonzero(letters[ln[0]:ln[1]].any(0))
@@ -389,21 +393,24 @@ def render(body, files, out_path):
 
     if W % 2 or H % 2 or not 10 <= fps <= 61:
         return no(f'{W} x {H} at {fps:g} fps is not handled')
-    y0, y1 = int(p['rows'][0] / 1000 * H) & ~1, int(math.ceil(p['rows'][1] / 1000 * H)) & ~1
     times = [(a, min(b, v['dur'])) for a, b in p['times'] if a < v['dur'] - 0.1]
     total = sum(b - a for a, b in times)
     if not times or total <= 0:
         return no('the line shows past the end of the video')
     rate = max(0.5, min(fps, SAMPLES / total))
-    F = [_decode(path, fmt, a, b - a, (0, y0, W, y1 - y0), extra=f'fps={rate:.4f},') for a, b in times]
-    m = learn(np.concatenate(F), k)
-    del F
+    for more in (0, WIDER):
+        y0, y1 = int(max(0, p['rows'][0] - more) / 1000 * H) & ~1, int(math.ceil(min(1000, p['rows'][1] + more) / 1000 * H)) & ~1
+        F = np.concatenate(_each(lambda s: _decode(path, fmt, s[0], s[1] - s[0], (0, y0, W, y1 - y0), extra=f'fps={rate:.4f},'), times))
+        m = learn(F, k, (y0 > 0, y1 < H - 1))
+        del F
+        if not m.get('why'):
+            break
     if m.get('why'):
         return no(m['why'])
     touched = m['M'] | (m['wide'] < WIDE['edge'])
     xs, ys = np.flatnonzero(touched.any(0)), np.flatnonzero(touched.any(1))
     # the strip that is written: the touched rows and columns on even pixels (4:2:0), the context stays in the model only
-    r0, r1 = (m['a'] + int(ys[0]) - 2 + y0) & ~1, min(H, (m['a'] + int(ys[-1]) + 4 + y0) & ~1)
+    r0, r1 = max(m['a'], (m['a'] + int(ys[0]) - 2) & ~1) + y0, min(m['b'], (m['a'] + int(ys[-1]) + 4) & ~1) + y0
     c0, c1 = max(0, int(xs[0]) - 2) & ~1, min(W, (int(xs[-1]) + 4) & ~1)
     n0, n1 = int(math.floor(p['out'][0][0] * fps + 1e-6)), int(math.ceil(min(p['out'][-1][1], v['dur']) * fps - 1e-6))
     top = y0 + m['a']

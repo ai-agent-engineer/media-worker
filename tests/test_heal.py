@@ -129,6 +129,15 @@ class Heal(unittest.TestCase):
         self.assertLess(self.strip(r)[30:36, y, x - 50:x + 50].mean(), 15)      # frames 45-50: the bar is there, end to end
         self.assertLess(self.error(r, h, clean, 15)[0].mean(), 5.2)
 
+    def test_rows_that_miss_the_line_are_widened_once(self):
+        # 906, 1593: the caller's box sat 90 thousandths too low, half of the line was in the rows, and the strip came out as an empty file
+        whole = self.run_it(body(), name='whole')[1]
+        for rows in ([786, 990], [600, 790], [810, 990]):
+            r, h = self.run_it(body(rows=rows), name='off')
+            self.assertTrue(h['ok'], (rows, h))
+            self.assertEqual((h['rows'], h['cols']), (whole['rows'], whole['cols']), rows)
+            self.assertEqual(len(self.strip(r)), 45)
+
     def test_a_frame_without_the_line_is_passed_on_untouched(self):
         src = os.path.join(self.d, 'gone.mp4')
         clean = video(src, shown=lambda n: n < 60)
