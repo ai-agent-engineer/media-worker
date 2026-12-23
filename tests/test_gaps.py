@@ -52,6 +52,16 @@ class Gaps(unittest.TestCase):
         self.assertLess(max(np.abs(b[n] - a[w]).mean() for n, w in enumerate(want)), 2)
         self.assertEqual(sound(self.src), sound(r['path']))
 
+    def test_a_grainy_file_does_not_grow(self):
+        # 2026-12-23: quality alone made a 56 MB file 95 MB; past 100 MB the callers refuse a file
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=0x909090:s=360x640:r=30:d=6', '-vf',
+                        "noise=alls=70:allf=t,drawbox=color=black:t=fill:enable='eq(n,40)'", '-c:v', 'libx264', '-preset', 'fast', '-crf', '30',
+                        '-pix_fmt', 'yuv420p', self.src], check=True)
+        self.assertGreater(os.path.getsize(self.src) * 8 / 6, 5e6)
+        r = gaps.render_safe({'gaps': 1, 'source': URL}, {URL: self.src}, os.path.join(self.t.name, 'out'))
+        self.assertEqual((r['gaps']['ok'], r['gaps']['found'][0][:2]), (True, [40, 1]))
+        self.assertLess(r['bytes'], 1.4 * os.path.getsize(self.src))
+
     def test_a_cut_to_black_a_dark_start_or_end_and_a_dark_film_stay(self):
         for k in ({'black': (30, 31, 32)}, {'black': (0,)}, {'black': (N - 1,)}, {'black': (30,), 'ground': 18}, {}):
             r = self.run_it(**k)

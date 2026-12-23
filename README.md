@@ -317,6 +317,7 @@ file is read (not its sources), so it does not matter what put the frame there.
   On 192 finished files: 5 found, all real, and no other frame came near the limits.
 - **Checked before it is handed over:** as many frames as before, no gap left, every other frame as bright as it was.
 - **Speed:** ~8 s to read a 60 s vertical HD file, ~1 min more only when it is written again.
+- **Size:** crf 14 under a ceiling of 1.15 × the bit rate the file had (2026-12-23: without it a 56 MB file came back as 95 MB).
 
 ## Privacy (this repository is public)
 Only code lives here: no media, no job data, no URLs, no texts. Jobs reach the runner as a record id; the worker reads
