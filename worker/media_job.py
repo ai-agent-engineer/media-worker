@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run one media job of the caller's recipe off Creatomate's queue (engine/audiomix.py, engine/stills.py), hosted files back on
-the record.
+"""Run one media job of the caller's recipe off Creatomate's queue (engine/audiomix.py, engine/stills.py) or one it cannot do
+at all (engine/heal.py), hosted files back on the record.
 
 Job-record mode (GitHub Actions, .github/workflows/media.yml):
     media_job.py --job recXXXXXXXXXXXXXX --base appXXXXXXXXXXXXXX --table tblXXXXXXXXXXXXXX --field fldXXXXXXXXXXXXXX --key mix
@@ -12,12 +12,14 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
     {"v": 1, "kind": "mix", "body": {…a Creatomate audio body, see engine/audiomix.py…}, "state": "sent", "nonce": "…",
      …the caller's own keys}
     {"v": 1, "kind": "batch", "items": [{"k": 1, "body": {…}}, …], …}   (2026-11-27) up to MAX_ITEMS bodies in one run, each
-     a Creatomate audio body (→ WAV, engine/audiomix.py) or still body (output_format jpg / png → that image, engine/stills.py);
+     a Creatomate audio body (→ WAV, engine/audiomix.py), still body (output_format jpg / png → that image, engine/stills.py)
+     or heal body ({heal: 1, …} → a strip of the video without its fine-print line, engine/heal.py, 2026-12-23);
      k = the caller's own id of the item (a number or a short word, unique in the batch); the sources are downloaded once.
 The worker answers in the same object (the other keys of the field and of the job stay):
     state  running -> one of
            done     mix: out = hosted WAV (48 kHz stereo), seconds, bytes, peakDb, rmsDb, gainDb
-                    batch: outs = [{k, out, format, bytes, …}] in the items' order, renders = how many
+                    batch: outs = [{k, out, format, bytes, …}] in the items' order, renders = how many;
+                    a heal item adds heal: {ok: true, where and when the strip goes} or {ok: false, why} (its out is then that JSON)
            refused  a body asks for something the engines do not do as Creatomate does: why (the caller renders it there);
                     a batch is refused whole, before anything is downloaded
            failed   an error: step, error
@@ -34,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'engine'))
 sys.path.insert(0, HERE)
 import audiomix                                   # noqa: E402
+import heal                                       # noqa: E402
 import stills                                     # noqa: E402
 import run_job                                    # noqa: E402
 from run_job import say, step, http               # noqa: E402
@@ -127,7 +130,7 @@ REFUSED = (audiomix.Refused, stills.Refused)
 
 
 def batch_plan(job):
-    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'mix', body)]. Raises Refused."""
+    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'mix', body)]. Raises Refused."""
     items = job.get('items')
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         raise audiomix.Refused(f'a batch needs 1-{MAX_ITEMS} items')
@@ -143,7 +146,10 @@ def batch_plan(job):
         seen.add(str(k))
         body = it['body']
         try:
-            if stills.is_still(body):
+            if heal.is_heal(body):
+                heal.plan(body)
+                out.append((k, 'heal', body))
+            elif stills.is_still(body):
                 stills.plan(body)
                 out.append((k, 'still', body))
             else:
@@ -156,7 +162,7 @@ def batch_plan(job):
 
 def run_batch(job, rec, a, W, res):
     plans = batch_plan(job)               # refuse before downloading anything
-    srcs = list(dict.fromkeys(e['source'] for _, _, b in plans for e in b['elements']))
+    srcs = list(dict.fromkeys(u for _, kind, b in plans for u in ([b['source']] if kind == 'heal' else [e['source'] for e in b['elements']])))
     step(f'download {len(srcs)} sources')
     t1 = time.time()
     files = json.load(open(a.files)) if a.files and not rec else fetch_all(srcs, os.path.join(W, 'src'))
@@ -168,6 +174,12 @@ def run_batch(job, rec, a, W, res):
             path = os.path.join(W, f'item{n}.{body["output_format"]}')
             r = stills.render(body, files, path, info)
             mime = 'image/png' if body['output_format'] == 'png' else 'image/jpeg'
+        elif kind == 'heal':
+            t2 = time.time()
+            base = os.path.join(W, f'item{n}')
+            r = heal.render_safe(body, files, base)
+            path, mime = r['path'], r['mime']
+            say(f'heal {"ok" if r["heal"]["ok"] else "left alone"}, {time.time() - t2:.0f} s')
         else:
             wd = os.path.join(W, f'item{n}')
             os.makedirs(wd, exist_ok=True)
@@ -188,7 +200,7 @@ def run_batch(job, rec, a, W, res):
             urls = list(ex.map(up, made))
     else:
         urls = [m[1] for m in made]
-    keep = ('format', 'width', 'height', 'seconds', 'bytes')
+    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'heal')
     res['outs'] = [{'k': k, 'out': u, **{x: r[x] for x in keep if x in r}} for (k, _, _, r), u in zip(made, urls)]
     res['renders'] = len(made)
 
