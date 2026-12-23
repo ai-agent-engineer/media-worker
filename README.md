@@ -109,6 +109,7 @@ come from the same page.
 | `engine/staticfix.py`, `worker/static_job.py` | a third job: a still image read, fixed in regions, checked (below) |
 | `engine/audiomix.py`, `engine/stills.py`, `worker/media_job.py` | media jobs off Creatomate's queue: a Creatomate audio body mixed, or a batch of audio / still bodies, with ffmpeg (below) |
 | `engine/heal.py` | a batch item too: a fixed line of fine print taken off a stretch of a video, letter by letter (below) |
+| `engine/gaps.py` | a batch item too: single black frames of a finished video replaced by the next frame (below) |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them
@@ -304,6 +305,18 @@ middle and a light ground; letters one can see through (78 % white) are computed
 - **Trap:** ffmpeg moves a crop of a 4:2:0 video to even rows and cuts an odd height by one, without a word. The model and
   the healed frames then sit a pixel apart and the letters come out embossed. Every crop here is even on all sides.
 - **Speed:** ~10 s to learn the line + ~0.1 s a frame on one core; the frames share the runner's cores.
+
+### Single black frames (`engine/gaps.py`, batch item `{gaps: 1, source}`, 2026-12-23)
+Some edits carry one or two black frames between two shots, and every copy made from them carries them on. The finished
+file is read (not its sources), so it does not matter what put the frame there.
+- **Out:** `gaps: {ok, n, fps, found: [[first frame, how many, seconds]]}`. Nothing found: `out` is that JSON. Something found:
+  `out` is the whole video again with each run showing the first frame after it: same size, rate, frame count, sound copied.
+  `{ok: false, why}`: not read or not mended, the caller keeps its own file.
+- **What counts:** at least 75 % of the picture under 20 of 255 (captions laid over the frame stay bright, so «all black» finds
+  nothing), one or two frames long, both neighbours 25 brighter on average. A cut to black, a fade and a dark start or end stay.
+  On 192 finished files: 5 found, all real, and no other frame came near the limits.
+- **Checked before it is handed over:** as many frames as before, no gap left, every other frame as bright as it was.
+- **Speed:** ~8 s to read a 60 s vertical HD file, ~1 min more only when it is written again.
 
 ## Privacy (this repository is public)
 Only code lives here: no media, no job data, no URLs, no texts. Jobs reach the runner as a record id; the worker reads
