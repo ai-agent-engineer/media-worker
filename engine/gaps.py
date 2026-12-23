@@ -21,6 +21,7 @@ from heal import _tags
 from stills import ENV, Refused, probe, sniff
 
 BLACK, DARK, LIT, LONGEST = 20, 0.75, 25.0, 2
+HEAVIER = 1.15                  # the file written again may have this many times the bit rate it had
 SMALL = (72, 128)
 
 
@@ -75,11 +76,13 @@ def fill(path, fmt, found, v, st, rate, out_path):
     size = v['width'] * v['height'] * 3 // 2
     tags = [x for key, opt in (('color_space', '-colorspace'), ('color_primaries', '-color_primaries'), ('color_transfer', '-color_trc'), ('color_range', '-color_range'))
             if re.fullmatch(r'[a-z0-9-]{2,20}', str(st.get(key) or '')) and st[key] != 'unknown' for x in (opt, st[key])]
+    top = int(max(4e6, HEAVIER * 8 * os.path.getsize(path) / max(1.0, v['dur'])))      # crf alone made a 56 MB file 95 MB
     quiet = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error']
     dec = subprocess.Popen([*quiet, '-f', fmt, '-i', path, '-map', '0:v:0', '-pix_fmt', 'yuv420p', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV)
     enc = subprocess.Popen([*quiet, '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{v["width"]}x{v["height"]}', '-r', rate, '-i', '-', '-f', fmt, '-i', path,
-                            '-map', '0:v', '-map', '1:a?', '-c:v', 'libx264', '-preset', 'fast', '-crf', '14', '-pix_fmt', 'yuv420p', *tags, '-c:a', 'copy',
+                            '-map', '0:v', '-map', '1:a?', '-c:v', 'libx264', '-preset', 'fast', '-crf', '14', '-maxrate', str(top), '-bufsize', str(top),
+                            '-pix_fmt', 'yuv420p', *tags, '-c:a', 'copy',
                             '-movflags', '+faststart', '-f', 'mp4', out_path], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV)
     skip, held, n = {i for a, k in found for i in range(a, a + k)}, 0, 0
     try:
