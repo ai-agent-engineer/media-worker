@@ -108,6 +108,7 @@ come from the same page.
 | `engine/endcard.py`, `worker/endcard_job.py` | a second job: a dark end card at the end of a video → a new card (below) |
 | `engine/staticfix.py`, `worker/static_job.py` | a third job: a still image read, fixed in regions, checked (below) |
 | `engine/audiomix.py`, `engine/stills.py`, `worker/media_job.py` | media jobs off Creatomate's queue: a Creatomate audio body mixed, or a batch of audio / still bodies, with ffmpeg (below) |
+| `engine/heal.py` | a batch item too: a fixed line of fine print taken off a stretch of a video, letter by letter (below) |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them
@@ -284,6 +285,22 @@ one body the engines refuse makes the whole batch `refused` before anything is d
   docstring; anything else (images, text, other fits, sizes in %) is `refused`.
 - **Speed:** the 15 stills render in ~35 s on 2 cores (each source decoded from its nearest keyframe, 4 frames at a
   time); the answer drops the job's bodies from the field (they are its bulk; the field holds 100k).
+
+### A fine-print line off an app screen (`engine/heal.py`, batch item `{heal: 1, …}`, 2026-12-23)
+A generative remover redraws the words and buttons next to the line it takes off; a blur or a plate over the line hides
+them. A constant overlay does not need either: every pixel it touches is `keep * ground + add`, the same `keep` and `add`
+in every frame, so both are fitted over ~110 frames of the line's time and the ground is computed back. Only the letters'
+solid strokes (2-3 px) are filled from the pixels next to them.
+- **In:** `source`, `times` (when the line shows; the longer and the more the picture changes, the better the fit), `out`
+  (the stretches wanted), `rows` (where to look, in thousandths of the height). **Out:** an H.264 strip with only the
+  line's rows and columns, plus `heal: {ok, t0, t1, size, rows, cols, left}` that says where and when to lay it; pixels the line
+  does not touch are the source's own, and a frame without the line passes through untouched.
+- **Left alone** (`heal: {ok: false, why}`, `out` = that JSON): no constant light letters there, a ground as light as the
+  letters in every frame, a line over 90 px tall, over 30 % of the line's pattern still there after healing, any error. The
+  other items of the batch are never affected; the caller keeps its own cover for that case.
+- **Trap:** ffmpeg moves a crop of a 4:2:0 video to even rows and cuts an odd height by one, without a word. The model and
+  the healed frames then sit a pixel apart and the letters come out embossed. Every crop here is even on all sides.
+- **Speed:** 40-50 s for a 50 s source and 5 s of output on 1-2 cores.
 
 ## Privacy (this repository is public)
 Only code lives here: no media, no job data, no URLs, no texts. Jobs reach the runner as a record id; the worker reads

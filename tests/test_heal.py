@@ -1,0 +1,138 @@
+"""engine/heal.py on a drawn video (no media files, no network): a fixed white line with a shadow over a ground that changes.
+
+The engine itself was checked by eye on three real app screens (2026-12-23, the caller's localizations of 9:16 videos: the size
+picker, a style quiz and a card grid behind three rows of legal text): the words, buttons and clothes under the line came back.
+These tests pin what that rests on: the exact math at the letters' edges, the even crop row, and every case it must leave alone."""
+import json, os, subprocess, sys, tempfile, unittest
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'engine'))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'worker'))
+import heal, media_job  # noqa: E402
+
+FPS, W, H, N = 30, 360, 640, 90          # 3 s
+URL = 'https://v3b.fal.media/files/x/clip.mp4'
+LINE = (500, 511)                        # the rows the drawn letters stand on
+
+
+def ground(n, kind):
+    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
+    if kind == 'white':
+        g = np.full((H, W), 236.0)
+    else:                                # cards of other tones that pass behind the line, a scene change each 0.5 s
+        step = n // 15
+        g = 60 + 150 * (((x + 25 * step + n) // 60 + step) % 2) + 20 * np.sin(y / 30 + step)
+    return np.repeat(g[..., None], 3, 2) * np.array([1.0, 0.95, 0.9])
+
+
+def letters():
+    """Bars and rings two pixels thick, as fine print is, with soft edges; alpha of the white and of the shadow under it."""
+    a = np.zeros((H, W), np.float32)
+    for i, x in enumerate(range(40, 320, 9)):
+        a[LINE[0]:LINE[1], x:x + 2] = 1
+        a[LINE[0] + (i % 3) * 4:LINE[0] + (i % 3) * 4 + 2, x:x + 6] = 1
+    soft = heal._blur(a[None], 0.5)[0]
+    sh = np.zeros_like(a)
+    sh[1:, 1:] = heal._blur(a[None], 0.8)[0][:-1, :-1]
+    return np.clip(soft * 1.15, 0, 1)[..., None], 0.8 * np.clip(sh, 0, 1)[..., None]
+
+
+def video(path, kind='cards', shown=lambda n: True):
+    wa, sa = letters()
+    clean = np.stack([ground(n, kind) for n in range(N)])
+    fr = np.stack([(g * (1 - sa)) * (1 - wa) + 255 * wa if shown(n) else g for n, g in enumerate(clean)])
+    p = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
+                          '-c:v', 'libx264', '-crf', '8', '-pix_fmt', 'yuv420p', path], stdin=subprocess.PIPE)
+    p.communicate(np.clip(fr + 0.5, 0, 255).astype(np.uint8).tobytes())
+    return clean
+
+
+def body(**kw):
+    return {'heal': 1, 'source': URL, 'times': [[0, 3]], 'out': [[0.5, 2.0]], 'rows': [700, 900], **kw}
+
+
+class Heal(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.d = cls.dir.name
+        cls.src = os.path.join(cls.d, 'src.mp4')
+        cls.clean = video(cls.src)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def run_it(self, b, src=None, name='o'):
+        r = heal.render_safe(b, {URL: src or self.src}, os.path.join(self.d, name))
+        return r, r['heal']
+
+    def strip(self, r):
+        return heal._decode(r['path'], 'mov', 0, r['seconds'], (0, 0, r['width'], r['height'])).astype(np.float32)
+
+    def test_the_ground_comes_back_and_the_strip_says_where_it_goes(self):
+        r, h = self.run_it(body())
+        self.assertTrue(h['ok'], h)
+        self.assertEqual((r['mime'], h['t0'], h['t1'], h['frames'], h['healed']), ('video/mp4', 0.5, 2.0, 45, 45))
+        self.assertEqual(h['size'], [W, H])
+        y0, y1, x0, x1 = (round(v) for v in (h['rows'][0] / 1000 * H, h['rows'][1] / 1000 * H, h['cols'][0] / 1000 * W, h['cols'][1] / 1000 * W))
+        self.assertTrue(y0 < LINE[0] and LINE[1] < y1 <= LINE[1] + 12 and x0 < 40 and x1 > 318, h)
+        self.assertEqual((y0 % 2, y1 % 2, x0 % 2, x1 % 2, y1 - y0, x1 - x0), (0, 0, 0, 0, r['height'], r['width']))
+        got, want = self.strip(r), self.clean[15:60, y0:y1, x0:x1]
+        seen = heal._decode(self.src, 'mov', 0.49, 1.5, (0, 0, W, H)).astype(np.float32)[:45, y0:y1, x0:x1]
+        self.assertEqual(len(got), 45)
+        before, after = np.abs(seen - want).mean(), np.abs(got - want).mean()
+        self.assertLess(after, 0.15 * before, f'{before:.1f} -> {after:.1f}')
+        self.assertLess(h['left'], 0.1)
+
+    def test_an_odd_first_row_does_not_shift_the_letters(self):
+        # ffmpeg moves an odd crop row of a 4:2:0 frame up by one: the model and the frames then sat a pixel apart
+        for y0 in (700.0, 701.6, 703.2):
+            r, h = self.run_it(body(rows=[y0, 900]), name='odd')
+            self.assertTrue(h['ok'] and h['left'] < 0.1, (y0, h))
+
+    def test_a_frame_without_the_line_is_passed_on_untouched(self):
+        src = os.path.join(self.d, 'gone.mp4')
+        clean = video(src, shown=lambda n: n < 60)
+        r, h = self.run_it(body(times=[[0, 1.95]], out=[[1.5, 2.5]]), src, 'gone')
+        self.assertTrue(h['ok'], h)
+        self.assertEqual((h['frames'], h['healed']), (30, 15))
+        y0, y1, x0, x1 = (round(v) for v in (h['rows'][0] / 1000 * H, h['rows'][1] / 1000 * H, h['cols'][0] / 1000 * W, h['cols'][1] / 1000 * W))
+        self.assertLess(np.abs(self.strip(r)[16:] - clean[61:75, y0:y1, x0:x1]).mean(), 3)
+
+    def test_what_cannot_be_told_from_its_ground_is_left_alone(self):
+        white = os.path.join(self.d, 'white.mp4')
+        video(white, 'white')
+        bare = os.path.join(self.d, 'bare.mp4')
+        video(bare, shown=lambda n: False)
+        for src, b in ((white, body()), (bare, body()), (self.src, body(rows=[100, 300])), (self.src, body(times=[[0, 0.3]])), (self.src, body(times=[[50, 60]]))):
+            r, h = self.run_it(b, src, 'no')
+            self.assertFalse(h['ok'], b)
+            with open(r['path']) as f:
+                self.assertEqual((r['mime'], json.load(f)), ('application/json', h))
+
+    def test_a_bad_body_is_refused_before_anything_is_downloaded(self):
+        for b in (body(heal=2), body(more=1), body(source='http://x/a.mp4'), body(rows=[900, 700]), body(out=[]), body(out=[[0, 60]]), body(times=[[2, 1]]),
+                  body(times=[[0, True]]), body(times=[[0, float('nan')]])):
+            with self.assertRaises(media_job.audiomix.Refused, msg=str(b)):
+                media_job.batch_plan({'items': [{'k': 'heal1', 'body': b}]})
+
+    def test_in_a_batch_its_failure_is_its_own_answer(self):
+        broken = os.path.join(self.d, 'broken.mp4')
+        with open(broken, 'wb') as f:
+            f.write(b'\0' * 4000)
+        files = os.path.join(self.d, 'files.json')
+        u2 = URL.replace('clip', 'broken')
+        with open(files, 'w') as f:
+            json.dump({URL: self.src, u2: broken}, f)
+        still = {'output_format': 'jpg', 'width': 72, 'height': 128, 'snapshot_time': 1, 'elements': [{'type': 'video', 'source': URL, 'fit': 'cover', 'time': 0, 'duration': 2, 'width': 72, 'height': 128, 'x': 36, 'y': 64, 'trim_start': 0}], 'duration': 2}
+        res = {}
+        media_job.run_batch({'items': [{'k': 1, 'body': still}, {'k': 'heal1', 'body': body()}, {'k': 'heal2', 'body': body(source=u2)}]},
+                            None, type('A', (), {'files': files})(), self.d, res)
+        self.assertEqual([(o['k'], o['format'], o.get('heal', {}).get('ok')) for o in res['outs']], [(1, 'jpg', None), ('heal1', 'mp4', True), ('heal2', 'json', False)])
+
+
+if __name__ == '__main__':
+    unittest.main()
