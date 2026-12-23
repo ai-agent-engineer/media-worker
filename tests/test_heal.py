@@ -27,10 +27,10 @@ def ground(n, kind):
     return np.repeat(g[..., None], 3, 2) * np.array([1.0, 0.95, 0.9])
 
 
-def letters():
+def letters(step=9):
     """Bars and rings two pixels thick, as fine print is, with soft edges; alpha of the white and of the shadow under it."""
     a = np.zeros((H, W), np.float32)
-    for i, x in enumerate(range(40, 320, 9)):
+    for i, x in enumerate(range(40, 320, step)):
         a[LINE[0]:LINE[1], x:x + 2] = 1
         a[LINE[0] + (i % 3) * 4:LINE[0] + (i % 3) * 4 + 2, x:x + 6] = 1
     soft = heal._blur(a[None], 0.5)[0]
@@ -39,10 +39,19 @@ def letters():
     return np.clip(soft * 1.15, 0, 1)[..., None], 0.8 * np.clip(sh, 0, 1)[..., None]
 
 
-def video(path, kind='cards', shown=lambda n: True):
-    wa, sa = letters()
+def video(path, kind='cards', shown=lambda n: True, wide=0.0, opacity=1.0, fat=0, bar=False):
+    """wide = the darkness of a soft shadow far round the letters, opacity = of the letters, fat = more px per stroke, bar = a black bar of the
+    app that stands under the line for half a second."""
+    wa, sa = letters(20 if fat else 9)
+    if fat:
+        solid = heal._grow(wa[..., 0] > 0.6, 0, fat, 0, 0)
+        wa = np.clip(heal._blur(solid[None].astype(np.float32), 0.5)[0] * 1.15, 0, 1)[..., None]
+        sa = 0.4 * np.roll(wa, (1, 1), (0, 1))
+    far = wide * heal._blur(wa[None, ..., 0], 3.0)[0][..., None]
     clean = np.stack([ground(n, kind) for n in range(N)])
-    fr = np.stack([(g * (1 - sa)) * (1 - wa) + 255 * wa if shown(n) else g for n, g in enumerate(clean)])
+    if bar:
+        clean[40:55, LINE[0] + 2:LINE[0] + 9, 120:240] = 4
+    fr = np.stack([(g * (1 - far) * (1 - sa)) * (1 - opacity * wa) + 255 * opacity * wa if shown(n) else g for n, g in enumerate(clean)])
     p = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
                           '-c:v', 'libx264', '-crf', '8', '-pix_fmt', 'yuv420p', path], stdin=subprocess.PIPE)
     p.communicate(np.clip(fr + 0.5, 0, 255).astype(np.uint8).tobytes())
@@ -92,6 +101,42 @@ class Heal(unittest.TestCase):
         for y0 in (700.0, 701.6, 703.2):
             r, h = self.run_it(body(rows=[y0, 900]), name='odd')
             self.assertTrue(h['ok'] and h['left'] < 0.1, (y0, h))
+
+    def error(self, r, h, clean, n0):
+        y0, y1, x0, x1 = (round(v) for v in (h['rows'][0] / 1000 * H, h['rows'][1] / 1000 * H, h['cols'][0] / 1000 * W, h['cols'][1] / 1000 * W))
+        got = self.strip(r)
+        return np.abs(got - clean[n0:n0 + len(got), y0:y1, x0:x1]).mean((1, 2, 3)), y1 - y0
+
+    def test_a_wide_soft_shadow_goes_with_the_letters(self):
+        # 3080: a shadow that reached far past the letters stayed as a grey patch on a white app screen
+        src = os.path.join(self.d, 'wide.mp4')
+        clean = video(src, wide=0.8)
+        r, h = self.run_it(body(), src, 'wide')
+        self.assertTrue(h['ok'], h)
+        err, rows = self.error(r, h, clean, 15)
+        self.assertGreater(rows, 18)                   # the strip holds the shadow too
+        self.assertLess(err.mean(), 6)
+        none = self.run_it(body(), name='narrow')[1]
+        self.assertLess(none['rows'][1] - none['rows'][0], h['rows'][1] - h['rows'][0])      # no wide shadow, no wide strip
+
+    def test_letters_one_can_see_through_show_what_is_under_them(self):
+        # 1811: letters at 78 % over the black bar at the foot of a phone screen; filled from beside, the bar was gone
+        src = os.path.join(self.d, 'glass.mp4')
+        clean = video(src, opacity=0.78, fat=5, bar=True)
+        r, h = self.run_it(body(), src, 'glass')
+        self.assertTrue(h['ok'], h)
+        y, x = LINE[0] + 5 - round(h['rows'][0] / 1000 * H), 180 - round(h['cols'][0] / 1000 * W)
+        self.assertLess(self.strip(r)[30:36, y, x - 50:x + 50].mean(), 15)      # frames 45-50: the bar is there, end to end
+        self.assertLess(self.error(r, h, clean, 15)[0].mean(), 5.2)
+
+    def test_rows_that_miss_the_line_are_widened_once(self):
+        # 906, 1593: the caller's box sat 90 thousandths too low, half of the line was in the rows, and the strip came out as an empty file
+        whole = self.run_it(body(), name='whole')[1]
+        for rows in ([786, 990], [600, 790], [810, 990]):
+            r, h = self.run_it(body(rows=rows), name='off')
+            self.assertTrue(h['ok'], (rows, h))
+            self.assertEqual((h['rows'], h['cols']), (whole['rows'], whole['cols']), rows)
+            self.assertEqual(len(self.strip(r)), 45)
 
     def test_a_frame_without_the_line_is_passed_on_untouched(self):
         src = os.path.join(self.d, 'gone.mp4')

@@ -290,17 +290,20 @@ one body the engines refuse makes the whole batch `refused` before anything is d
 A generative remover redraws the words and buttons next to the line it takes off; a blur or a plate over the line hides
 them. A constant overlay does not need either: every pixel it touches is `keep * ground + add`, the same `keep` and `add`
 in every frame, so both are fitted over ~110 frames of the line's time and the ground is computed back. Only the letters'
-solid strokes (2-3 px) are filled from the pixels next to them.
+solid strokes (2-3 px) are filled from the pixels next to them. Three things made it hold on 47 real videos (2026-12-23):
+a wide soft shadow is measured first, from the brightness steps that stay the same in all frames, and divided out; the fit
+passes over frames it cannot explain (a bar of the app right under the letters) and keeps what it still misses on a dark, a
+middle and a light ground; letters one can see through (78 % white) are computed back like the rest.
 - **In:** `source`, `times` (when the line shows; the longer and the more the picture changes, the better the fit), `out`
   (the stretches wanted), `rows` (where to look, in thousandths of the height). **Out:** an H.264 strip with only the
-  line's rows and columns, plus `heal: {ok, t0, t1, size, rows, cols, left}` that says where and when to lay it; pixels the line
+  line's rows and columns, plus `heal: {ok, t0, t1, size, rows, cols, left, trace}` that says where and when to lay it (`left`, `trace`: what is still there); pixels the line
   does not touch are the source's own, and a frame without the line passes through untouched.
 - **Left alone** (`heal: {ok: false, why}`, `out` = that JSON): no constant light letters there, a ground as light as the
   letters in every frame, a block over 200 px tall, over 30 % of the line's pattern still there after healing, any error. The
   other items of the batch are never affected; the caller keeps its own cover for that case.
 - **Trap:** ffmpeg moves a crop of a 4:2:0 video to even rows and cuts an odd height by one, without a word. The model and
   the healed frames then sit a pixel apart and the letters come out embossed. Every crop here is even on all sides.
-- **Speed:** ~40 s an item on one core (a 50 s source, 5 s of output); the frames share the runner's cores.
+- **Speed:** ~10 s to learn the line + ~0.1 s a frame on one core; the frames share the runner's cores.
 
 ## Privacy (this repository is public)
 Only code lives here: no media, no job data, no URLs, no texts. Jobs reach the runner as a record id; the worker reads
