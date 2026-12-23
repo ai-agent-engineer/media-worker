@@ -24,4 +24,7 @@ jobs:
             sudo -E apt-get update -qq && sudo -E apt-get install -y -qq --no-install-recommends ffmpeg </dev/null >/dev/null; echo "ffmpeg installed"; fi
           ffmpeg -hide_banner -version | head -1
       - run: pip install -q -r requirements.txt
+      # SWEEP_READER: engine/sweep.py installs its text reader for one test, as it does in a job
       - run: python -m unittest discover -s tests -v
+        env:
+          SWEEP_READER: '1'

@@ -110,6 +110,7 @@ come from the same page.
 | `engine/audiomix.py`, `engine/stills.py`, `worker/media_job.py` | media jobs off Creatomate's queue: a Creatomate audio body mixed, or a batch of audio / still bodies, with ffmpeg (below) |
 | `engine/heal.py` | a batch item too: a fixed line of fine print taken off a stretch of a video, letter by letter (below) |
 | `engine/gaps.py` | a batch item too: single black frames of a finished video replaced by the next frame (below) |
+| `engine/sweep.py` | a batch item too: words of the source that still show in the finished video, every frame read (below) |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them
@@ -318,6 +319,19 @@ file is read (not its sources), so it does not matter what put the frame there.
 - **Checked before it is handed over:** as many frames as before, no gap left, every other frame as bright as it was.
 - **Speed:** ~8 s to read a 60 s vertical HD file, ~1 min more only when it is written again.
 - **Size:** crf 14 under a ceiling of 1.15 × the bit rate the file had (2026-12-23: without it a 56 MB file came back as 95 MB).
+
+### Words of the source still showing (`engine/sweep.py`, batch item `{sweep: 1, source, clean, result}`, 2026-12-23)
+The finished file is judged from some 25 stills; a caption that shows through for 3-20 frames sits between them. This reads every frame.
+- **In:** the video as it was, its copy without the texts, the finished file: the same cut, frame for frame.
+- **Out:** `sweep: {ok, n, moments, read, words: [{from, to, box, text, seen, px}]}` (seconds; thousandths of the frame; `seen` = how much
+  of the word's own letter edges shows). Words found: `out` is a picture of them (source | clean copy | result), else that JSON.
+- **How:** edges the source has and the clean copy has lost are looked for in the result, in the same direction and about as strong. Nine of ten
+  places found this way are picture the eraser redrew, so each is then read (rapidocr) in the source and in the clean copy: a word that only the
+  source has, with 30 % of its edges in the result, is a leftover. Half a word under a new plate is enough.
+- **The meaning is the caller's:** app screens that stay in their language and names set again in the same place are reported too.
+- **The reader** (rapidocr + onnxruntime, models inside the wheel) is installed on first use, ~10 s, pinned, and runs in a program of its own
+  without the job's secrets. The other jobs never pay for it.
+- **Speed:** ~20-40 s for a 60 s vertical HD file, beside the batch's other items; at most 150 s, then `{ok: false}`.
 
 ## Privacy (this repository is public)
 Only code lives here: no media, no job data, no URLs, no texts. Jobs reach the runner as a record id; the worker reads
