@@ -10,6 +10,9 @@ The answer's `sweep`: {ok: true, n: frames compared, moments: how many places we
 words: [{from, to: seconds, box: [x0, x1, y0, y1] in thousandths of the frame, text, seen: how much of its letters shows, px}]}.
 With words found the item's file is a picture of them (source | clean copy | result, one row a word), else the answer itself as JSON;
 {ok: false, why} (JSON too) when it could not be read.
+Optional "erased": URL = the eraser's own output, the whole frame without the texts (the clean copy is often a mix of it and the source).
+Then a word also carries block: [x0, x1, y0, y1], thousandths: how far source and eraser differ around it, its old plate and shadow
+included, so a caller can lay the eraser's frames over just that. No block when the eraser has the word too or its file is gone.
 
 Two steps, on frames of 540 x 960:
 1. Edges that are strong in the source and gone from the clean copy are where something was erased. They are looked for in the result: the
@@ -33,6 +36,7 @@ MANY, SHARE = 60, 0.55          # a tile is flagged with this many erased edges,
 LIKE = (0.6, 1.6)               # seen: the result's edge along the source's own, times as strong
 NEAR, PIECE = 3, 45             # frames: flagged frames this close are one moment; a longer moment is read once in every PIECE
 READS = 16                      # moments read at most, the most visible first
+APART, REACH = 28, 0.8          # a block: grey levels between source and eraser; it reaches this many heights of the word up and down
 SEEN, SURE = 0.3, 0.5           # a word counts with this share of its edges seen; the reader's own confidence
 SECONDS = 150                   # the program's own limit: the other answers of the batch wait for it
 
@@ -43,22 +47,29 @@ def is_sweep(body):
 
 def plan(body):
     """Check a sweep body; raises Refused."""
-    if body.get('sweep') != 1 or isinstance(body.get('sweep'), bool) or set(body) != {'sweep', 'source', 'clean', 'result'}:
-        raise Refused('sweep v1 with source, clean and result expected')
-    for k in ('source', 'clean', 'result'):
+    if body.get('sweep') != 1 or isinstance(body.get('sweep'), bool) or set(body) - {'erased'} != {'sweep', 'source', 'clean', 'result'}:
+        raise Refused('sweep v1 with source, clean and result (and erased) expected')
+    keys = [k for k in ('source', 'clean', 'result', 'erased') if k in body]
+    for k in keys:
         if not isinstance(body[k], str) or not re.fullmatch(r'https://[^\s"\'<>]{4,2000}', body[k]):
             raise Refused(f'{k} must be an https URL')
-    return {k: body[k] for k in ('source', 'clean', 'result')}
+    return {k: body[k] for k in keys}
 
 
 def sources(body):
     return [body[k] for k in ('source', 'clean', 'result')]
 
 
+def spare(body):
+    """Links the answer is only better with: a file that is gone is no reason to stop."""
+    return [body['erased']] if 'erased' in body else []
+
+
 # ── the program: cv2 and the reader are imported here only ────────────────────────────────────────────────────────────────────────
-def _frames(path):
+def _frames(path, first=0):
     import numpy as np
-    p = subprocess.Popen(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-f', sniff(path) or 'mov', '-i', path, '-map', '0:v:0',
+    seek = ['-ss', f'{(first - 0.5) / FPS:.4f}'] if first > 0 else []
+    p = subprocess.Popen(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-f', sniff(path) or 'mov', *seek, '-i', path, '-map', '0:v:0',
                           '-vf', f'fps={FPS},scale={W}:{H}:flags=area,format=gray', '-f', 'rawvideo', '-'],
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV, bufsize=W * H * 4)
     try:
@@ -128,13 +139,12 @@ def _key(t):
 
 def words(m, read):
     """Step 2 on one moment. read(picture) -> [(text, confidence, [x0, y0, x1, y1])]"""
-    import difflib
     s, c, r = m['crops']
     gone, seen = edges(s, c, r)
     here = [w for w in read(s) if w[1] >= SURE and len(re.sub(r'[^A-Z]', '', _key(w[0]))) >= 3]
     kept, out = read(c) if here else [], []
     for text, _, (x0, y0, x1, y1) in here:
-        if any(difflib.SequenceMatcher(None, _key(text), _key(t)).ratio() > 0.7 and abs(b[1] - y0) < 15 for t, _, b in kept):
+        if any(_alike(text, t) and abs(b[1] - y0) < 15 for t, _, b in kept):
             continue                # the clean copy has it too: nobody meant to erase it
         x0, y0, x1, y1 = (int(max(0, v)) for v in (x0, y0, x1, y1))
         g, v = int(gone[y0:y1, x0:x1].sum()), int(seen[y0:y1, x0:x1].sum())
@@ -143,6 +153,37 @@ def words(m, read):
                         'box': [round(x0 * 1000 / W), round(x1 * 1000 / W), round((m['y0'] + y0) * 1000 / H), round((m['y0'] + y1) * 1000 / H)],
                         'text': text[:120], 'seen': round(v / g, 2), 'px': v})
     return out
+
+
+def _alike(a, b):
+    import difflib
+    return difflib.SequenceMatcher(None, _key(a), _key(b)).ratio() > 0.7
+
+
+def blocks(m, found, source, erased, read):
+    """Give the words of one moment their block. Both files are read again there, a frame more on both sides."""
+    import cv2, itertools, numpy as np
+    a, n = max(0, m['a'] - 1), m['b'] - max(0, m['a'] - 1) + 2
+    pairs = list(itertools.islice(zip(_frames(source, a), _frames(erased, a)), n))
+    if not pairs:
+        return
+    there = read(pairs[min(m['at'] - a, len(pairs) - 1)][1][m['y0']:m['y0'] + m['crops'][0].shape[0]])
+    for w in found:
+        x0, x1, y0, y1 = (round(v * s / 1000) for v, s in zip(w['box'], (W, W, H, H)))
+        if any(_alike(w['text'], t) for t, *_ in there):
+            continue                # the eraser left it: its frames are no cover
+        up = round((y1 - y0) * REACH)
+        t, b = max(0, y0 - up), min(H, y1 + up)
+        hit = np.zeros((b - t, W), bool)
+        for s, e in pairs:
+            d = cv2.morphologyEx((cv2.absdiff(s[t:b], e[t:b]) > APART).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 15), np.uint8))
+            _, lab = cv2.connectedComponents(d)
+            ids, much = np.unique(lab[y0 - t:y1 - t, x0:x1], return_counts=True)
+            hit |= np.isin(lab, [i for i, c in zip(ids, much) if i and c > 20])
+        ys, xs = np.nonzero(hit)
+        if len(xs):
+            w['block'] = [round(max(0, xs.min() - 6) * 1000 / W), round(min(W, xs.max() + 7) * 1000 / W),
+                          round(max(0, ys.min() + t - 4) * 1000 / H), round(min(H, ys.max() + t + 5) * 1000 / H)]
 
 
 def reader():
@@ -158,14 +199,16 @@ def reader():
     return read
 
 
-def sweep(source, clean, result, read, sheet=None):
-    """The whole check. `sheet` = where to put the picture of what was found."""
+def sweep(source, clean, result, read, sheet=None, erased=None):
+    """The whole check. `sheet` = where to put the picture of what was found, `erased` = the eraser's own output for the blocks."""
     n, moments = scan(source, clean, result)
     todo = sorted(sorted(moments, key=lambda m: -m['px'])[:READS], key=lambda m: m['a'])
     found, rows = [], []
     for m in todo:
         w = words(m, read)
         if w:
+            if erased:
+                blocks(m, w, source, erased, read)
             found += w
             rows.append(m['crops'])
     if rows and sheet:
@@ -207,7 +250,9 @@ def render(body, files, base):
     if durs[2] - min(durs[:2]) > 60:
         raise Refused('the result is far longer than its source')
     env = {**ENV, 'PYTHONPATH': _packages(os.path.dirname(os.path.abspath(base)))}
-    subprocess.run([sys.executable, os.path.abspath(__file__), *paths, base], check=True, timeout=SECONDS, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    more = files.get(p.get('erased')) if p.get('erased') else None
+    more = [more] if more and os.path.isfile(more) and sniff(more) else []
+    subprocess.run([sys.executable, os.path.abspath(__file__), *paths, base, *more], check=True, timeout=SECONDS, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with open(base + '.found.json') as f:
         s = json.load(f)
     pic = base + '.jpg'
@@ -226,6 +271,6 @@ def render_safe(body, files, base):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    out = sweep(*a[:3], reader(), a[3] + '.jpg')
+    out = sweep(*a[:3], reader(), a[3] + '.jpg', *a[4:5])
     with open(a[3] + '.found.json', 'w') as f:
         json.dump(out, f)
