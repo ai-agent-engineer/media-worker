@@ -7,12 +7,15 @@ itself is a constant overlay: the same white letters with the same shadow at the
 changes. So nothing has to be invented except under the letters' solid strokes, two or three pixels wide.
 
 The math, per pixel p of the line (letters, their soft edge, their shadow):
-    seen(p, t) = keep(p) * ground(p, t) + add(p)          keep = 1 - opacity, add = opacity * overlay colour
+    seen(p, t) = wide(p) * (keep(p) * ground(p, t) + add(p))          keep = 1 - opacity, add = opacity * overlay colour
 1. Letters: the pixels whose darkest channel stays bright (LIGHT) in nearly every sampled frame of the line's time.
-2. ground(p, t) is estimated from the pixels around the letters (normalized convolution, fine to coarse), and keep / add are fitted
-   over the sampled frames by least squares, frames with a flat ground there counting most.
-3. Healing a frame: ground = (seen - add) / keep where keep is large enough (edges and shadow come back exactly), and the
-   strokes themselves are filled from those pixels and the ground next to them.
+2. The wide soft shadow, if there is one (`_shadow`): the letters blurred and moved, black. Its edge is what the median over the
+   frames of the brightness steps between neighbours keeps, whatever the pictures were (Dekel et al. 2017 read watermarks so).
+3. ground(p, t) is estimated from the pixels around the letters (normalized convolution, fine to coarse), and keep / add are fitted
+   over the sampled frames, frames with a flat ground there counting most and frames that do not fit (a bar of the app right under
+   the letters) hardly at all. What the fit still misses at a dark, a middle and a light ground is kept beside it (`off`).
+4. Healing a frame: ground = (seen - add) / keep where keep is large enough (edges and shadow come back exactly), and the
+   strokes themselves are filled from those pixels and the ground next to them; letters one can see through are computed back too.
 A frame on which the line does not show (its strength is measured on every frame) is passed on untouched.
 
     body = {"heal": 1, "source": URL, "times": [[a, b], ...]   when the line shows (seconds),
@@ -34,7 +37,10 @@ LIGHT = 140               # a letter pixel's darkest channel stays over this ...
 SHARE = 6                 # ... in all but this share of the sampled frames (percent)
 REACH = (4, 6, 4, 6)      # the soft edge and the shadow round a letter pixel: left, right, up, down (px of a 1080-wide frame)
 KEEP = 0.45               # ground seen through at least this much is computed back, under it the pixel is filled
+GLASS = 0.12              # letters that let at least this much of the picture through are computed back, not filled
 SIGMAS = (1.0, 2.0, 4.0, 8.0)
+KNOTS = (25.0, 130.0, 235.0)      # dark, middle and light ground
+WIDE = {'reach': 44, 'sigmas': (3, 4.5, 6.5, 9, 12, 16), 'shifts': (0, 2, 4, 7), 'step': 0.05, 'explains': 0.05, 'dark': 0.97, 'edge': 0.985}
 PAD = 24                  # context rows above and below the line
 MAX_OUT = 45.0            # s of output
 LIMITS = {'min_letters': 700, 'max_fill': 0.40, 'max_rows': 200, 'min_rows': 8, 'gap': 16, 'left': 0.3, 'contrast': 12.0, 'frames': 24}
@@ -112,15 +118,30 @@ def _blur(a, s):
     x = np.arange(-r, r + 1)
     k = np.exp(-x * x / (2 * s * s)).astype(np.float32)
     k /= k.sum()
-    for ax in (-1, -2):
-        pad = [(0, 0)] * a.ndim
-        pad[ax] = (r, r)
-        b, out, n = np.pad(a, pad, mode='edge'), np.zeros_like(a), a.shape[ax]
-        for i, kv in enumerate(k):
-            sl = [slice(None)] * a.ndim
-            sl[ax] = slice(i, i + n)
-            out += kv * b[tuple(sl)]
+    for ax in (a.ndim - 1, a.ndim - 2):
+        n, t = a.shape[ax], np.empty_like(a)
+        b = np.pad(a, [(r, r) if i == ax else (0, 0) for i in range(a.ndim)], mode='edge')
+        at = lambda i: b[(slice(None),) * ax + (slice(i, i + n),)]
+        out = k[r] * at(r)
+        for i in range(r):                  # the kernel is even: one product for its two sides
+            np.add(at(i), at(2 * r - i), out=t)
+            t *= k[i]
+            out += t
         a = out
+    return a
+
+
+def _far(a, s):
+    """_blur for a wide s, made on a picture 2 or 4 times smaller: where the ground is guessed from that far, its detail does not matter."""
+    q = 2 if s < 8 else 4
+    h, w = a.shape[-2:]
+    a = np.pad(a, [(0, 0)] * (a.ndim - 2) + [(0, -h % q), (0, -w % q)], mode='edge')
+    a = _blur(a.reshape(*a.shape[:-2], a.shape[-2] // q, q, a.shape[-1] // q, q).mean((-3, -1)), s / q)
+    for ax, n in ((a.ndim - 2, h), (a.ndim - 1, w)):
+        c = np.clip((np.arange(n) + 0.5) / q - 0.5, 0, a.shape[ax] - 1)
+        i = c.astype(int)
+        f = (c - i).astype(np.float32).reshape([-1 if d == ax else 1 for d in range(a.ndim)])
+        a = np.take(a, i, ax) * (1 - f) + np.take(a, np.minimum(i + 1, a.shape[ax] - 1), ax) * f
     return a
 
 
@@ -137,7 +158,7 @@ def _fill(img, w):
     c = np.concatenate([np.moveaxis(img * w[..., None], -1, 0), w[None]]).astype(np.float32)
     out, left = np.zeros_like(img), np.ones(w.shape, np.float32)
     for s in SIGMAS:
-        b = _blur(c, s)
+        b = _blur(c, s) if s < 4 else _far(c, s)
         a = left if s == SIGMAS[-1] else np.clip(b[3] / 0.35, 0, 1) * left
         out += np.moveaxis(b[:3] / np.maximum(b[3], 1e-4) * a, 0, -1)
         left = left - a
@@ -160,9 +181,63 @@ def _line(letters, k):
     return best
 
 
+def _knots(v):
+    """How near a brightness is to each of the KNOTS (they add up to 1)."""
+    a, b = (np.clip((v - KNOTS[i]) / (KNOTS[i + 1] - KNOTS[i]), 0, 1) for i in (0, 1))
+    return np.stack([1 - a, a - b, b])
+
+
+def _steps(F, ax):
+    """The step in log brightness from each pixel to its neighbour below (ax 0) or to the right (ax 1): the median over the third of the
+    frames that is brightest there (a dark ground loses a faint shadow to the encoder)."""
+    Y = F.astype(np.float32).mean(-1)
+    A, B = (Y[:, 1:], Y[:, :-1]) if ax == 0 else (Y[:, :, 1:], Y[:, :, :-1])
+    k = max(12, len(Y) // 3)
+    out = np.empty(A.shape[1:], np.float32)
+
+    def row(i):
+        top = np.argpartition(-np.minimum(A[:, i], B[:, i]), k - 1, axis=0)[:k]
+        out[i] = np.median(np.take_along_axis(np.log(np.maximum(A[:, i], 4)) - np.log(np.maximum(B[:, i], 4)), top, 0), 0)
+
+    _each(row, range(A.shape[1]))
+    return out
+
+
+def _shadow(F, L, near, k):
+    """The wide soft shadow round the letters L as the share of the picture that gets through (h, w), ones when there is none:
+    1 - a * (L blurred by s, moved by dx, dy), the a, s, dx, dy whose steps match the measured ones outside `near` best."""
+    (h, w), none = L.shape, np.ones(L.shape, np.float32)
+    ys, xs, r = np.flatnonzero(L.any(1)), np.flatnonzero(L.any(0)), round(WIDE['reach'] * k)
+    lo, hi, band = max(0, ys[0] - r), min(h, ys[-1] + r), np.zeros((h, w), bool)
+    band[lo:hi, max(0, xs[0] - r):xs[-1] + r] = True
+    gy, gx = np.zeros((h - 1, w), np.float32), np.zeros((h, w - 1), np.float32)
+    gy[lo:hi - 1], gx[lo:hi] = _steps(F[:, lo:hi], 0), _steps(F[:, lo:hi], 1)
+    fy, fx = ~(near[1:] | near[:-1]) & band[1:], ~(near[:, 1:] | near[:, :-1]) & band[:, 1:]
+    ty, tx = (np.where(np.abs(g[f]) < WIDE['step'], g[f], 0) for g, f in ((gy, fy), (gx, fx)))      # a bigger step is an edge of the app, no shadow
+    blurs = {s: _blur(L.astype(np.float32)[None], s * k)[0] for s in WIDE['sigmas']}
+    moved = lambda s, dx, dy: np.roll(blurs[s], (round(dy * k), round(dx * k)), (0, 1))
+
+    def steps(a, B):
+        g = np.log(np.maximum(1 - a * B, 0.05))
+        return (g[1:] - g[:-1])[fy], (g[:, 1:] - g[:, :-1])[fx]
+
+    def fit(q):
+        B, a = moved(*q), 0.3
+        for _ in range(3):
+            y, x = steps(a, B)
+            a = min(1.2, a * max(0.05, float((y * ty).sum() + (x * tx).sum()) / max(float((y * y).sum() + (x * x).sum()), 1e-9)))
+        y, x = steps(a, B)
+        return float(((y - ty) ** 2).sum() + ((x - tx) ** 2).sum()), a, q
+
+    err, a, q = min(_each(fit, [(s, dx, dy) for s in WIDE['sigmas'] for dy in WIDE['shifts'] for dx in WIDE['shifts']]))
+    all_ = float((ty ** 2).sum() + (tx ** 2).sum())
+    wide = np.maximum(1 - a * moved(*q), 0.05).astype(np.float32)
+    return wide if all_ > 0 and 1 - err / all_ >= WIDE['explains'] and wide.min() <= WIDE['dark'] else none
+
+
 def learn(F, k=1.0):
-    """The line's model from sampled frames F (n, h, w, 3) of its time: {'a', 'b' (rows with context), 'M', 'S', 'add', 'n'} or {'why'}.
-    k = frame width / 1080."""
+    """The line's model from sampled frames F (n, h, w, 3) of its time: {'a', 'b' (rows with context), 'M', 'S' (keep), 'add', 'off', 'T' (how far
+    a pixel computed back is trusted), 'wide', 'L', 'glass', 'n'} or {'why'}. k = frame width / 1080."""
     n, h, w, _ = F.shape
     if n < LIMITS['frames']:
         return {'why': f'only {n} frames show the line'}
@@ -175,32 +250,70 @@ def learn(F, k=1.0):
     cols = np.flatnonzero(letters[ln[0]:ln[1]].any(0))
     if ln[2] > LIMITS['max_fill'] * (ln[1] - ln[0]) * (cols[-1] - cols[0] + 1):
         return {'why': 'the ground is as light as the letters in every frame: they cannot be told apart'}
-    pad = round(PAD * k)
+    L = np.zeros((h, w), bool)
+    L[ln[0]:ln[1]] = letters[ln[0]:ln[1]]
+    M = _grow(L, *(max(2, round(v * k)) for v in REACH))
+    wide = _shadow(F, L, M, k)
+    pad, ys = round(PAD * k), np.flatnonzero((L | (wide < WIDE['edge'])).any(1))
     # even rows: ffmpeg moves a crop of a 4:2:0 frame to the even row above and cuts an odd height by one, so the frames healed later
     # would sit a pixel off the model, or be stretched by one
-    a, b = max(0, ln[0] - pad) & ~1, min(h, ln[1] + pad) & ~1
-    L = np.zeros((b - a, w), bool)
-    L[ln[0] - a:ln[1] - a] = letters[ln[0]:ln[1]]
-    M = _grow(L, *(max(2, round(v * k)) for v in REACH))
-    G = F[:, a:b].astype(np.float32)
+    a, b = max(0, int(ys[0]) - pad) & ~1, min(h, int(ys[-1]) + 1 + pad) & ~1
+    L, M, wide, N = L[a:b], M[a:b], wide[a:b], int(M[a:b].sum())
     free = (~M).astype(np.float32)
-    x, wt = np.empty((n, int(M.sum()), 3), np.float32), np.empty((n, int(M.sum()), 1), np.float32)
+    x, y, wt = np.empty((n, N, 3), np.float32), np.empty((n, N, 3), np.float32), np.empty((n, N, 1), np.float32)
 
     def ground(i):
-        B = _fill(G[i], free)
-        x[i] = B[M]
+        G = F[i, a:b].astype(np.float32) / wide[..., None]
+        B = _fill(G, free)
+        x[i], y[i] = B[M], G[M]
         g = _blur(B.mean(-1)[None], 2.0)[0]
         wt[i, :, 0] = (1 / (4 + np.abs(g - _blur(g[None], 6.0)[0])) ** 2)[M]
 
     _each(ground, range(n))
-    y = G[:, M]
-    sw = 3 * wt.sum((0, 2))
-    mx, my = (wt * x).sum((0, 2)) / sw, (wt * y).sum((0, 2)) / sw
-    cx, cy = x - mx[None, :, None], y - my[None, :, None]
-    s = np.clip((wt * cx * cy).sum((0, 2)) / np.maximum((wt * cx * cx).sum((0, 2)), 1e-3), 0, 1)
-    S, add = np.ones(M.shape, np.float32), np.zeros(M.shape, np.float32)
-    S[M], add[M] = s, my - s * mx
-    return {'a': a, 'b': b, 'M': M, 'S': S, 'add': add, 'n': n, 'letters': ln[2]}
+    solid = (L & ~_grow(~L, 1, 1, 1, 1))[M]
+    if solid.sum() < 500 * k * k:                              # strokes a pixel or two wide are all edge: they tell nothing of the letters' opacity
+        solid[:] = False
+    s, add, sure, off = np.empty(N, np.float32), np.empty(N, np.float32), np.empty(N, np.float32), np.empty((3, N, 3), np.float32)
+
+    def fit(ix, same=None):
+        X, Y = x[:, ix], y[:, ix]
+        w = wt[:, ix]
+        for last in (False, False, False, True):
+            sw = 3 * w.sum((0, 2))
+            mx, my = (w * X).sum((0, 2)) / sw, (w * Y).sum((0, 2)) / sw
+            cx, cy = X - mx[None, :, None], Y - my[None, :, None]
+            xx, xy, yy = (np.maximum((w * p).sum((0, 2)) / sw, 1e-3) for p in (cx * cx, cx * cy, cy * cy))
+            # the ground is only a guess, so plain least squares reads keep too low: the ratio of the spreads instead
+            keep = np.clip(np.sqrt(yy / xx), np.clip(xy / xx, 0, 1), 1)
+            keep = np.where(xy > 1, keep, np.clip(xy / xx, 0, 1))
+            rest = my - keep * mx
+            dark = (np.abs(rest) < 14) & (keep > KEEP)       # shadow alone: black, it adds no light
+            keep = np.where(dark, np.clip(my / np.maximum(mx, 1), 0, 1), keep)
+            rest = np.where(dark & (my < mx), 0, my - keep * mx)
+            if same:
+                keep, rest = np.where(solid[ix], same[0], keep), np.where(solid[ix], same[1], rest)
+            if last:
+                break
+            e = np.abs(Y - keep[None, :, None] * X - rest[None, :, None]).max(-1, keepdims=True)
+            w = wt[:, ix] / (1 + (e / (np.median(e, 0, keepdims=True) * 1.5 + 2)) ** 2) ** 2
+        s[ix], add[ix], sure[ix] = keep, rest, np.clip((np.clip(xy * xy / (xx * yy), 0, 1) - 0.35) / 0.3, 0, 1)
+        miss = X - np.clip((Y - rest[None, :, None]) / np.maximum(keep, 0.05)[None, :, None], 0, 255)
+        at = _knots(X.mean(-1)) * w[None, ..., 0]
+        off[:, ix] = np.clip(np.einsum('jni,nic->jic', at, miss) / (at.sum(1)[..., None] + 2 * float(wt.mean())), -60, 60)
+
+    parts = np.array_split(np.arange(N), 16)
+    _each(fit, parts)
+    see, light, known = (float(np.median(v[solid])) if solid.any() else 0.0 for v in (s, add, sure))
+    glass = GLASS <= see < KEEP and known > 0.8 and light <= 255 * (1 - see) + 12
+    if glass:
+        _each(lambda ix: fit(ix, (see, light)), parts)
+    trust = np.clip((s - KEEP) / (1 - KEEP), 0, 1) * sure
+    if glass:
+        trust = np.maximum(trust, np.where(solid, 1, sure) * s * s / (s * s + 0.09))
+    m = {'a': a, 'b': b, 'M': M, 'S': np.ones(M.shape, np.float32), 'add': np.zeros(M.shape, np.float32), 'T': np.ones(M.shape, np.float32),
+         'off': np.zeros((3, *M.shape, 3), np.float32), 'wide': wide, 'L': L, 'glass': glass, 'n': n, 'letters': ln[2]}
+    m['S'][M], m['add'][M], m['T'][M], m['off'][:, M] = s, add, trust, off
+    return m
 
 
 def _shown(f, B, m):
@@ -214,17 +327,28 @@ def _shown(f, B, m):
 
 def heal(frame, m):
     """One frame's rows a..b (uint8) with the line taken off -> (uint8, strength before, strength after); strengths None when unseen."""
-    f, M, S = frame.astype(np.float32), m['M'], m['S']
+    f, M, S, T = frame.astype(np.float32) / m['wide'][..., None], m['M'], m['S'], m['T']
     B0 = _fill(f, (~M).astype(np.float32))
     g = _shown(f, B0, m)
     if g is not None and g < SHOWN:
         return frame, g, None
     back = np.clip((f - m['add'][..., None]) / np.maximum(S, 0.05)[..., None], 0, 255)
-    trust = np.where(M, np.clip((S - KEEP) / (1 - KEEP), 0, 1), 1).astype(np.float32)
-    B = _fill(back, np.maximum(trust * np.where(M, 0.6, 1), 1e-3).astype(np.float32))
-    a = np.clip(trust * 1.6, 0, 1)[..., None]
-    out = np.where(M[..., None], back * a + B * (1 - a), f)
+    back = np.clip(back + (_knots(S * back.mean(-1) + (1 - S) * B0.mean(-1))[..., None] * m['off']).sum(0), 0, 255)
+    B = _fill(back, np.maximum(T * np.where(M, 0.6, 1), 1e-3).astype(np.float32))
+    a = np.where(M, np.clip(T * 1.6 - (0.35 if m['glass'] else 0), 0, 1), 1)[..., None]      # a pixel seen through a letter is noisy: the mean of its neighbours
+    out = back * a + B * (1 - a)
+    out[~M] = f[~M]
     return np.clip(out + 0.5, 0, 255).astype(np.uint8), g, None if g is None else _shown(out, B0, m)
+
+
+def _ghost(out, m, k):
+    """What is left of the letters' shape in a healed frame, in grey levels per stretch of the line, -> (there, the same measure with the
+    shape moved aside: what the picture's own detail gives by chance)."""
+    fine = lambda v: v - _blur(v[None], 6 * k)[0]
+    g, shape = fine(out.astype(np.float32).mean(-1)), fine(m['L'].astype(np.float32))
+    cuts = np.array_split(np.flatnonzero(m['L'].any(0)), 8)
+    read = lambda sh: [abs(float((g[:, c] * sh[:, c]).sum())) / max(float((sh[:, c] ** 2).sum()), 1.0) for c in cuts if len(c)]
+    return read(shape), read(np.roll(shape, round(11 * k), 1))
 
 
 def _no(why, out_path):
@@ -276,8 +400,8 @@ def render(body, files, out_path):
     del F
     if m.get('why'):
         return no(m['why'])
-    xs = np.flatnonzero(m['M'].any(0))
-    ys = np.flatnonzero(m['M'].any(1))
+    touched = m['M'] | (m['wide'] < WIDE['edge'])
+    xs, ys = np.flatnonzero(touched.any(0)), np.flatnonzero(touched.any(1))
     # the strip that is written: the touched rows and columns on even pixels (4:2:0), the context stays in the model only
     r0, r1 = (m['a'] + int(ys[0]) - 2 + y0) & ~1, min(H, (m['a'] + int(ys[-1]) + 4 + y0) & ~1)
     c0, c1 = max(0, int(xs[0]) - 2) & ~1, min(W, (int(xs[-1]) + 4) & ~1)
@@ -289,7 +413,7 @@ def render(body, files, out_path):
                             '-r', f'{fn}/{fd}', '-i', '-', '-vf', f'scale={c1 - c0}:{r1 - r0}:{MATRIX.replace("in_range=tv", "in_range=pc")},format=yuv420p', '-an', '-c:v', 'libx264',
                             '-preset', 'medium', '-crf', '10', '-color_range', 'tv', *tags, '-movflags', '+faststart', '-f', 'mp4', out_path],
                            stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV)
-    seen, after, n, step = [], [], 0, max(1, int(fps * 4))
+    seen, after, ghost, n, step = [], [], [], 0, max(1, int(fps * 4))
     try:
         for s in range(n0, n1, step):
             fr = _decode(path, fmt, (s - 0.5) / fps if s else 0.0, (min(step, n1 - s) - 0.25) / fps + (0.5 / fps if s else 0), (0, top, W, m['b'] - m['a']))
@@ -301,6 +425,8 @@ def render(body, files, out_path):
                 if g is not None and g >= SHOWN:
                     seen.append(g)
                     after.append(abs(g2) / g)
+                    if len(seen) % max(1, round(fps / 3)) == 1:
+                        ghost.append(_ghost(f, m, k))
                 enc.stdin.write(f[r0 - top:r1 - top, c0:c1].tobytes())
                 n += 1
         enc.stdin.close()
@@ -313,8 +439,9 @@ def render(body, files, out_path):
     left = round(float(np.median(after)), 3) if after else 0.0
     if n < n1 - n0 - 2:
         return no(f'{n} of {n1 - n0} frames could be read')
+    trace = [round(float(np.percentile(np.median([g[i] for g in ghost], 0), 80)), 1) for i in (0, 1)] if ghost else [0.0, 0.0]
     if left > LIMITS['left']:
         return no(f'{round(left * 100)} % of the line would still show')
     return {'heal': {'ok': True, 't0': round(n0 / fps, 4), 't1': round((n0 + n) / fps, 4), 'fps': round(fps, 3), 'size': [W, H], 'rows': [round(r0 / H * 1000, 3), round(r1 / H * 1000, 3)],
-                     'cols': [round(c0 / W * 1000, 3), round(c1 / W * 1000, 3)], 'left': left, 'healed': len(seen), 'frames': n, 'samples': m['n']},
+                     'cols': [round(c0 / W * 1000, 3), round(c1 / W * 1000, 3)], 'left': left, 'trace': trace, 'healed': len(seen), 'frames': n, 'samples': m['n']},
             'mime': 'video/mp4', 'format': 'mp4', 'width': c1 - c0, 'height': r1 - r0, 'seconds': round(n / fps, 3), 'bytes': os.path.getsize(out_path)}
