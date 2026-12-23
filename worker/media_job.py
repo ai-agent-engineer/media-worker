@@ -15,7 +15,7 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
      a Creatomate audio body (→ WAV, engine/audiomix.py), still body (output_format jpg / png → that image, engine/stills.py)
      or heal body ({heal: 1, …} → a strip of the video without its fine-print line, engine/heal.py, 2026-12-23)
      or gaps body ({gaps: 1, source} → the video without its single black frames, engine/gaps.py, 2026-12-23)
-     or sweep body ({sweep: 1, source, clean, result} → which words of the source still show, engine/sweep.py, 2026-12-23);
+     or sweep body ({sweep: 1, source, clean, result, erased?} → which words of the source still show, engine/sweep.py, 2026-12-23);
      k = the caller's own id of the item (a number or a short word, unique in the batch); the sources are downloaded once.
 The worker answers in the same object (the other keys of the field and of the job stay):
     state  running -> one of
@@ -110,7 +110,7 @@ def host(path, name, mime):
     return up['file_url']
 
 
-def fetch_all(urls, folder, workers=8):
+def fetch_all(urls, folder, workers=8, tries=3):
     """https sources -> local files, in parallel."""
     os.makedirs(folder, exist_ok=True)
 
@@ -119,7 +119,7 @@ def fetch_all(urls, folder, workers=8):
         if not HOSTS.fullmatch(host_):
             raise audiomix.Refused('a source is on a host this worker does not fetch from')
         p = os.path.join(folder, hashlib.sha1(u.encode()).hexdigest()[:16])
-        for k in range(3):
+        for k in range(tries):
             r = subprocess.run(['curl', '-sSf', '--location', '--proto', '=https', '--proto-redir', '=https', '--max-redirs', '3',
                                 '--max-filesize', str(MAX_FILE), '--connect-timeout', '20', '--max-time', '180',
                                 '-o', p, u], stdout=run_job.LOG, stderr=run_job.LOG, env=CLEAN)
@@ -179,6 +179,11 @@ def run_batch(job, rec, a, W, res):
     step(f'download {len(srcs)} sources')
     t1 = time.time()
     files = json.load(open(a.files)) if a.files and not rec else fetch_all(srcs, os.path.join(W, 'src'))
+    for u in dict.fromkeys(u for _, kind, x in plans if kind == 'sweep' for u in sweep.spare(x) if u not in files):
+        try:
+            files.update(fetch_all([u], os.path.join(W, 'src'), tries=1))
+        except (audiomix.Refused, RuntimeError):
+            say('a spare source is gone, the sweep goes on without it')
     res['dlSecs'] = round(time.time() - t1, 1)
     step(f'render {len(plans)} items')
     info, made = {}, []

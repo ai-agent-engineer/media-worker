@@ -320,7 +320,7 @@ file is read (not its sources), so it does not matter what put the frame there.
 - **Speed:** ~8 s to read a 60 s vertical HD file, ~1 min more only when it is written again.
 - **Size:** crf 14 under a ceiling of 1.15 × the bit rate the file had (2026-12-23: without it a 56 MB file came back as 95 MB).
 
-### Words of the source still showing (`engine/sweep.py`, batch item `{sweep: 1, source, clean, result}`, 2026-12-23)
+### Words of the source still showing (`engine/sweep.py`, batch item `{sweep: 1, source, clean, result, erased?}`, 2026-12-23)
 The finished file is judged from some 25 stills; a caption that shows through for 3-20 frames sits between them. This reads every frame.
 - **In:** the video as it was, its copy without the texts, the finished file: the same cut, frame for frame.
 - **Out:** `sweep: {ok, n, moments, read, words: [{from, to, box, text, seen, px}]}` (seconds; thousandths of the frame; `seen` = how much
@@ -328,6 +328,9 @@ The finished file is judged from some 25 stills; a caption that shows through fo
 - **How:** edges the source has and the clean copy has lost are looked for in the result, in the same direction and about as strong. Nine of ten
   places found this way are picture the eraser redrew, so each is then read (rapidocr) in the source and in the clean copy: a word that only the
   source has, with 30 % of its edges in the result, is a leftover. Half a word under a new plate is enough.
+- **`erased`** (optional: the eraser's own output, the whole frame without the texts): a word also carries `block`, thousandths `[x0, x1, y0, y1]`:
+  how far source and eraser differ around it, its old plate and shadow included, at most 0.8 of its height up and down. The caller can lay the
+  eraser's frames over just that. No `block` when the eraser left the word in, or its file is gone (that never stops the batch). ~5 s more.
 - **The meaning is the caller's:** app screens that stay in their language and names set again in the same place are reported too.
 - **The reader** (rapidocr + onnxruntime, models inside the wheel) is installed on first use, ~10 s, pinned, and runs in a program of its own
   without the job's secrets. The other jobs never pay for it.

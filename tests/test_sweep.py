@@ -63,6 +63,34 @@ class Sweep(unittest.TestCase):
         self.assertTrue(600 < w['box'][2] < 650 < w['box'][3] < 700, w)
         self.assertEqual(cv2.imread(pic).shape[1], 3 * (W + 8))
 
+    def test_a_word_carries_its_block_when_the_erasers_file_is_there(self):
+        f = self.f
+        w = sweep.sweep(f['s'], f['c'], f['half'], read, None, f['c'])['words'][0]
+        x0, x1, y0, y1 = w['block']
+        ink = [v * 1000 / s for v, s in zip((155, 372, 600, 652), (W, W, H, H))]     # the drawn letters
+        self.assertTrue(x0 <= ink[0] + 12 and x1 >= ink[1] - 60 and y0 <= ink[2] + 12 and y1 >= ink[3] - 6, (w['block'], ink))
+        self.assertTrue(x0 > 200 and x1 < 800 and y0 > 540 and y1 < 760, w['block'])
+        # the eraser left the word in: no block, the word is still told
+        w = sweep.sweep(f['s'], f['c'], f['half'], read, None, f['s'])['words'][0]
+        self.assertEqual((w['text'], 'block' in w), ('FOUND', False))
+
+    def test_an_eraser_file_that_is_gone_stops_nothing(self):
+        E = 'https://v3b.fal.media/files/x/e.mp4'
+        body = {'sweep': 1, 'source': S, 'clean': C, 'result': R, 'erased': E}
+        self.assertEqual((sweep.sources(body), sweep.spare(body)), ([S, C, R], [E]))
+        self.assertEqual(sweep.plan(body)['erased'], E)
+        got = []
+        def fetch(urls, folder, workers=8, tries=3):
+            got.append((list(urls), tries))
+            if E in urls:
+                raise RuntimeError('a source could not be downloaded')
+            return {u: self.f[k] for u, k in zip((S, C, R), ('s', 'c', 'half')) if u in urls}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(media_job, 'fetch_all', side_effect=fetch), \
+                mock.patch.object(sweep, 'render_safe', side_effect=lambda b, files, base: sweep._answer({'ok': E not in files, 'words': []}, base)):
+            res = {}
+            media_job.run_batch({'items': [{'k': 'sweep', 'body': body}]}, None, mock.Mock(files=None), t, res)
+        self.assertEqual((got, res['outs'][0]['sweep']['ok']), ([([S, C, R], 3), ([E], 1)], True))
+
     def test_a_covered_word_and_our_own_text_in_its_place_are_no_leftover(self):
         for k in ('none', 'ours', 'c'):
             r = sweep.sweep(self.f['s'], self.f['c'], self.f[k], read)
@@ -77,7 +105,7 @@ class Sweep(unittest.TestCase):
         good = {'sweep': 1, 'source': S, 'clean': C, 'result': R}
         self.assertEqual(sweep.sources(good), [S, C, R])
         self.assertEqual(media_job.batch_plan({'items': [{'k': 'sweep', 'body': good}]})[0][:2], ('sweep', 'sweep'))
-        for b in ({**good, 'sweep': 2}, {**good, 'sweep': True}, {**good, 'clean': 'http://x/a.mp4'}, {**good, 'more': 1}, {'sweep': 1, 'source': S}):
+        for b in ({**good, 'sweep': 2}, {**good, 'sweep': True}, {**good, 'clean': 'http://x/a.mp4'}, {**good, 'more': 1}, {**good, 'erased': 'http://x/e.mp4'}, {'sweep': 1, 'source': S}):
             with self.assertRaises(Exception, msg=b):
                 media_job.batch_plan({'items': [{'k': 'sweep', 'body': b}]})
 
