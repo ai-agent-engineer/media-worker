@@ -21,7 +21,7 @@ A frame on which the line does not show (its strength is measured on every frame
 The answer's `heal`: {ok: true, t0, t1, fps, size: [w, h] of the source, rows: [y0, y1] and cols: [x0, x1] in thousandths, left, healed} and an H.264 file of that
 strip from t0 (place it at rows / cols, trim_start = t - t0), or {ok: false, why} and that same JSON as the file, when the line cannot
 be told from its ground (LIMITS). `left` = how much of the line's pattern is still in the healed frames (0 = none, 1 = all)."""
-import json, math, os, re, subprocess
+import concurrent.futures, json, math, os, re, subprocess
 
 import numpy as np
 
@@ -37,8 +37,14 @@ KEEP = 0.45               # ground seen through at least this much is computed b
 SIGMAS = (1.0, 2.0, 4.0, 8.0)
 PAD = 24                  # context rows above and below the line
 MAX_OUT = 45.0            # s of output
-LIMITS = {'min_letters': 700, 'max_fill': 0.40, 'max_rows': 90, 'min_rows': 8, 'gap': 16, 'left': 0.3, 'contrast': 12.0, 'frames': 24}
+LIMITS = {'min_letters': 700, 'max_fill': 0.40, 'max_rows': 200, 'min_rows': 8, 'gap': 16, 'left': 0.3, 'contrast': 12.0, 'frames': 24}
 SHOWN = 0.5               # a frame shows the line when its strength is at least this
+
+
+def _each(f, xs):
+    """[f(x)] in threads: numpy works outside Python's lock on arrays this big, so the frames share the runner's cores."""
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 1) as ex:
+        return list(ex.map(f, xs))
 
 
 def is_heal(body):
@@ -179,11 +185,14 @@ def learn(F, k=1.0):
     G = F[:, a:b].astype(np.float32)
     free = (~M).astype(np.float32)
     x, wt = np.empty((n, int(M.sum()), 3), np.float32), np.empty((n, int(M.sum()), 1), np.float32)
-    for i, f in enumerate(G):
-        B = _fill(f, free)
+
+    def ground(i):
+        B = _fill(G[i], free)
         x[i] = B[M]
         g = _blur(B.mean(-1)[None], 2.0)[0]
         wt[i, :, 0] = (1 / (4 + np.abs(g - _blur(g[None], 6.0)[0])) ** 2)[M]
+
+    _each(ground, range(n))
     y = G[:, M]
     sw = 3 * wt.sum((0, 2))
     mx, my = (wt * x).sum((0, 2)) / sw, (wt * y).sum((0, 2)) / sw
@@ -284,13 +293,14 @@ def render(body, files, out_path):
     try:
         for s in range(n0, n1, step):
             fr = _decode(path, fmt, (s - 0.5) / fps if s else 0.0, (min(step, n1 - s) - 0.25) / fps + (0.5 / fps if s else 0), (0, top, W, m['b'] - m['a']))
-            for i, f in enumerate(fr[:min(step, n1 - s)]):
+            def one(i):
                 t = (s + i) / fps
-                if any(a - 1 / fps <= t < b + 1 / fps for a, b in p['out']):
-                    f, g, g2 = heal(f, m)
-                    if g is not None and g >= SHOWN:
-                        seen.append(g)
-                        after.append(abs(g2) / g)
+                return heal(fr[i], m) if any(a - 1 / fps <= t < b + 1 / fps for a, b in p['out']) else (fr[i], None, None)
+
+            for f, g, g2 in _each(one, range(min(len(fr), step, n1 - s))):
+                if g is not None and g >= SHOWN:
+                    seen.append(g)
+                    after.append(abs(g2) / g)
                 enc.stdin.write(f[r0 - top:r1 - top, c0:c1].tobytes())
                 n += 1
         enc.stdin.close()
