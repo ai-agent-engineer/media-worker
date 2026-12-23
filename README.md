@@ -296,11 +296,11 @@ solid strokes (2-3 px) are filled from the pixels next to them.
   line's rows and columns, plus `heal: {ok, t0, t1, size, rows, cols, left}` that says where and when to lay it; pixels the line
   does not touch are the source's own, and a frame without the line passes through untouched.
 - **Left alone** (`heal: {ok: false, why}`, `out` = that JSON): no constant light letters there, a ground as light as the
-  letters in every frame, a line over 90 px tall, over 30 % of the line's pattern still there after healing, any error. The
+  letters in every frame, a block over 200 px tall, over 30 % of the line's pattern still there after healing, any error. The
   other items of the batch are never affected; the caller keeps its own cover for that case.
 - **Trap:** ffmpeg moves a crop of a 4:2:0 video to even rows and cuts an odd height by one, without a word. The model and
   the healed frames then sit a pixel apart and the letters come out embossed. Every crop here is even on all sides.
-- **Speed:** 40-50 s for a 50 s source and 5 s of output on 1-2 cores.
+- **Speed:** ~40 s an item on one core (a 50 s source, 5 s of output); the frames share the runner's cores.
 
 ## Privacy (this repository is public)
 Only code lives here: no media, no job data, no URLs, no texts. Jobs reach the runner as a record id; the worker reads
