@@ -31,7 +31,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   static:
-    runs-on: ubuntu-latest
+    # pinned (2026-12-24): the image its green jobs already run on; ubuntu-latest moves under us (loc.yml broke on 26.04, 2026-11-24)
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5

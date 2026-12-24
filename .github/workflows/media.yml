@@ -45,23 +45,13 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-      - name: tools
-        # same apt guard as endcard.yml (2026-11-19: a stalled `apt-get update` killed a job before it wrote its state)
+      # ffmpeg 6.1 on this image
+      - name: ffmpeg
         timeout-minutes: 9
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt_ffmpeg() {
-            local o="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
-            sudo DEBIAN_FRONTEND=noninteractive timeout 60 apt-get $o install -y -qq --no-install-recommends ffmpeg </dev/null >/dev/null 2>&1 && return 0
-            sudo DEBIAN_FRONTEND=noninteractive timeout 60 apt-get $o update -qq </dev/null >/dev/null 2>&1
-            sudo DEBIAN_FRONTEND=noninteractive timeout 90 apt-get $o install -y -qq --no-install-recommends ffmpeg </dev/null >/dev/null 2>&1
-          }
-          if command -v ffmpeg >/dev/null; then echo "ffmpeg preinstalled"; else
-            for k in 1 2; do apt_ffmpeg && break; echo "apt try $k failed"; sleep 5; done
-            command -v ffmpeg >/dev/null || { echo "::error::ffmpeg could not be installed"; exit 1; }
-            echo "ffmpeg installed"; fi
-          pip install -q numpy==2.5.3
+        uses: ./.github/actions/ffmpeg
+      - name: tools
+        timeout-minutes: 5
+        run: pip install -q numpy==2.5.3
       - name: secrets present
         env:
           AIRTABLE_TOKEN: ${{ secrets.AIRTABLE_TOKEN }}

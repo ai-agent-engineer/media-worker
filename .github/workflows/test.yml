@@ -7,8 +7,14 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # both images the jobs run on (loc and media on 24.04, endcard and static on 26.04); a run on main also fills the ffmpeg
+    # cache for them (.github/actions/ffmpeg)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -16,13 +22,8 @@ jobs:
           python-version: '3.13'
           cache: pip
       - name: ffmpeg
-        timeout-minutes: 6
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          if command -v ffmpeg >/dev/null; then echo "ffmpeg preinstalled"; else
-            sudo -E apt-get update -qq && sudo -E apt-get install -y -qq --no-install-recommends ffmpeg </dev/null >/dev/null; echo "ffmpeg installed"; fi
-          ffmpeg -hide_banner -version | head -1
+        timeout-minutes: 9
+        uses: ./.github/actions/ffmpeg
       - run: pip install -q -r requirements.txt
       # SWEEP_READER: engine/sweep.py installs its text reader for one test, as it does in a job
       - run: python -m unittest discover -s tests -v
