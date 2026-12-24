@@ -41,23 +41,12 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - name: tools
-        # apt can hang on a slow mirror (endcard.yml, 2026-11-19): every apt call has its own time limit and 2 tries
+      - name: ffmpeg
         timeout-minutes: 9
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt_ffmpeg() {
-            local o="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
-            sudo DEBIAN_FRONTEND=noninteractive timeout 60 apt-get $o install -y -qq --no-install-recommends ffmpeg </dev/null >/dev/null 2>&1 && return 0
-            sudo DEBIAN_FRONTEND=noninteractive timeout 60 apt-get $o update -qq </dev/null >/dev/null 2>&1
-            sudo DEBIAN_FRONTEND=noninteractive timeout 90 apt-get $o install -y -qq --no-install-recommends ffmpeg </dev/null >/dev/null 2>&1
-          }
-          if command -v ffmpeg >/dev/null; then echo "ffmpeg preinstalled"; else
-            for k in 1 2; do apt_ffmpeg && break; echo "apt try $k failed"; sleep 5; done
-            command -v ffmpeg >/dev/null || { echo "::error::ffmpeg could not be installed"; exit 1; }
-            echo "ffmpeg installed"; fi
-          pip install -q -r requirements.txt
+        uses: ./.github/actions/ffmpeg
+      - name: tools
+        timeout-minutes: 5
+        run: pip install -q -r requirements.txt
       - name: browser
         # the smoke tests drive Chromium through Playwright (pinned; the browser and its system libraries come with it)
         timeout-minutes: 8

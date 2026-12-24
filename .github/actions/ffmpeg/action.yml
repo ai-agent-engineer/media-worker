@@ -1,0 +1,29 @@
+# ffmpeg for every job of this repository. One place for what was copied into four workflows.
+#
+# Why a cache: apt was the first cause of failed jobs (2026-12-01…23: 16 jobs and one test run died in the install step before
+# the work had started, so the caller waited for its stale timeout). The packages are kept in the Actions cache under
+# the runner image's exact version, so apt is asked only once per new image; a hit installs them from disk in seconds.
+# The cache holds Ubuntu's own packages and nothing else.
+name: ffmpeg
+description: Install ffmpeg from the Actions cache, apt only on a new runner image
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      run: echo "key=ffmpeg-debs-$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v5
+      id: cache
+      with:
+        path: ~/ffmpeg-debs
+        key: ${{ steps.image.outputs.key }}
+    - id: get
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+    - uses: actions/cache/save@v5
+      # a second job of the same image may have saved it meanwhile: that is a warning there, never a failure
+      if: steps.get.outputs.fresh == 'yes'
+      continue-on-error: true
+      with:
+        path: ~/ffmpeg-debs
+        key: ${{ steps.image.outputs.key }}
