@@ -1005,8 +1005,20 @@ def settle(F, V, plates):
         off = [p for p in plates if full[p] and p.astray([F[n] for n in full[p][::len(full[p]) // 5 + 1]])]
         keep, wrong = [p for p in plates if len(p.on) >= 2 and p not in off], wrong + len(off)
         if len(keep) == len(plates):
-            return plates, on, full, wrong
+            last(F, plates, on)
+            return plates, on, {p: [n for n in p.on if on[n][p] == 1] for p in plates}, wrong
         plates = keep
+
+
+def last(F, plates, on):
+    """A plate can stand longer than its words are read there (an empty one after them, a caption known from one frame only): it has every frame beside its
+    own on which its rim shows all of it and no other plate stands. In the dark, where the rim tells nothing, it ends where its letters do"""
+    for p in plates:
+        for n, step in ((p.on[0], -1), (p.on[-1], 1)):
+            while 0 <= n + step < len(F) and all(apart(p.bx, q.bx) for q in on[n + step]) and p.share(F[n + step][0]) == 1:
+                n += step
+                on[n][p] = 1.0
+        p.on = [n for n, h in enumerate(on) if p in h]
 
 
 class Print:
