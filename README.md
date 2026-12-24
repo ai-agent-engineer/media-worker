@@ -112,6 +112,7 @@ come from the same page.
 | `engine/gaps.py` | a batch item too: single black frames of a finished video replaced by the next frame (below) |
 | `engine/sweep.py` | a batch item too: words of the source that still show in the finished video, every frame read (below) |
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
+| `engine/level.py` | a batch item and a function for the other engines: a finished video at one loudness, its picture copied (below) |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them
@@ -320,6 +321,19 @@ file is read (not its sources), so it does not matter what put the frame there.
 - **Checked before it is handed over:** as many frames as before, no gap left, every other frame as bright as it was.
 - **Speed:** ~8 s to read a 60 s vertical HD file, ~1 min more only when it is written again.
 - **Size:** crf 14 under a ceiling of 1.15 × the bit rate the file had (2026-12-23: without it a 56 MB file came back as 95 MB).
+
+### One loudness (`engine/level.py`, batch item `{level: 1, source}`, 2026-12-24)
+The finished videos of one week lay between -13.6 and -21.4 LUFS. This brings one to -14 LUFS with true peaks at most -1 dBTP.
+- **In:** a finished MP4 / MOV (`target`, `peak` optional). **Out:** `level: {ok, changed, from, fromPeak, to, peak, gain, limited}`. Changed:
+  `out` is the same video, picture copied bit for bit, sound as AAC 256k. Within 1 LU of the target and no peak over the limit: nothing is
+  written, `out` is that JSON and the caller keeps its file. `{ok: false, why}` (no sound, silence, an error): keep the file too.
+- **For another engine:** `level_file(src, dst, target, peak)` → the same numbers (dst `.wav` or `.mp4`). By hand: `python3 engine/level.py IN OUT`.
+- **How:** one gain for the whole file, so voice against music stays as mixed; a limiter takes only the peaks the gain would push over, 7 dB
+  at most (a file that needs more stays a little under the target). Not ffmpeg's two-pass `loudnorm`: when its peak limit does not
+  allow the target it becomes a compressor without a word.
+- **Seen on 17 finished files:** 14 cuts and 3 localizations came out at -14.0 … -14.5 LUFS, same length, no shift (0 samples). On the
+  quietest (-21.4, gain 7.7 dB) the limiter took more than 3 dB in 0.6 % of the time.
+- **Speed:** ~5 s for a 60 s video on a free core.
 
 ### Words of the source still showing (`engine/sweep.py`, batch item `{sweep: 1, source, clean, result, erased?}`, 2026-12-23)
 The finished file is judged from some 25 stills; a caption that shows through for 3-20 frames sits between them. This reads every frame.
