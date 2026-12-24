@@ -113,6 +113,8 @@ come from the same page.
 | `engine/sweep.py` | a batch item too: words of the source that still show in the finished video, every frame read (below) |
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
 | `engine/level.py` | a batch item and a function for the other engines: a finished video at one loudness, its picture copied (below) |
+| `engine/tiles.py` | a batch item too: chosen frames of a video, very small and side by side, in one picture (below) |
+| `engine/cut.py` | a batch item too: a finished video cut into a shorter one, exact to the frame, its sound joined (below) |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them
@@ -334,6 +336,22 @@ The finished videos of one week lay between -13.6 and -21.4 LUFS. This brings on
 - **Seen on 17 finished files:** 14 cuts and 3 localizations came out at -14.0 … -14.5 LUFS, same length, no shift (0 samples). On the
   quietest (-21.4, gain 7.7 dB) the limiter took more than 3 dB in 0.6 % of the time.
 - **Speed:** ~5 s for a 60 s video on a free core.
+
+### A shorter cut of a finished video (`engine/tiles.py`, `engine/cut.py`, batch items `{tiles: 1, …}` and `{cut: 1, …}`, 2026-12-24)
+The caller takes sentences out of a finished video. Two items do its frame work.
+- `{"tiles": 1, "source": URL, "fps": 30, "w": 45, "h": 80, "rows": [[first, last], …]}`: one grey picture, a row per place where the video
+  is to be cut, each frame of the row as a tile. The caller reads there on which frame a shot or a caption changes. The answer's `tiles`:
+  `{ok, n, rows}`, n = how many frames the video has.
+- `{"cut": 1, "source": URL, "fps": 30, "width": 1080, "height": 1920, "video": [[first, count], [first, count, span], …], "audio": [[at, from,
+  secs], …], "level": 1}`: the cut. The picture is runs of source frames back to back; a run with `span` shows only that many source frames in
+  its time (1 = a still, half of count = every frame twice), so a caller can cover the frames of a shot that was cut away. The sound is laid
+  on its own: picture and sound need not change at the same moment, and two pieces that overlap (0.05 s is enough) are cross-faded at equal
+  loudness, so the music under them has no hole. With `level` the sound comes out at -14 LUFS (above).
+- Frame n is always the source's first frame at or after n / fps, in both items: what the picture showed is what the cut shows. The finished
+  file is read back, every frame compared with the one it should be, before it is hosted: `cut`: `{ok, frames, joins, worst, level}`. An HDR
+  source, a cut past the end of the video or a file that is not what was asked is `{ok: false, why}`, and the caller renders elsewhere.
+- Measured (2026-12-24): a 57 s cut of a 1080 × 1920 ad against the same cut from Creatomate: all 1,704 frames the same picture. The music dips
+  by 4 dB at a join (median of 29) where the fades to silence of the old render left a hole of 23 dB.
 
 ### Words of the source still showing (`engine/sweep.py`, batch item `{sweep: 1, source, clean, result, erased?}`, 2026-12-23)
 The finished file is judged from some 25 stills; a caption that shows through for 3-20 frames sits between them. This reads every frame.
