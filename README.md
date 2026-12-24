@@ -111,6 +111,7 @@ come from the same page.
 | `engine/heal.py` | a batch item too: a fixed line of fine print taken off a stretch of a video, letter by letter (below) |
 | `engine/gaps.py` | a batch item too: single black frames of a finished video replaced by the next frame (below) |
 | `engine/sweep.py` | a batch item too: words of the source that still show in the finished video, every frame read (below) |
+| `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them
@@ -335,6 +336,22 @@ The finished file is judged from some 25 stills; a caption that shows through fo
 - **The reader** (rapidocr + onnxruntime, models inside the wheel) is installed on first use, ~10 s, pinned, and runs in a program of its own
   without the job's secrets. The other jobs never pay for it.
 - **Speed:** ~20-40 s for a 60 s vertical HD file, beside the batch's other items; at most 150 s, then `{ok: false}`.
+
+### The text lines in a band (`engine/lines.py`, batch item `{lines: 1, source, bands}`, 2026-12-24)
+A caller that lays one plate over a video's own captions must know the widest and the tallest of them. Some 25 stills miss a caption that stands
+for a second between two of them; this looks six times a second.
+- **In:** `bands: [[from, to, y0, y1], …]`: seconds and rows (thousandths of the height), in order of time. Only they are read: narrow rows are faster.
+- **Out:** `lines: {ok, n, rate, read, lines: [[from, to, x0, x1, y0, y1, left, right, up, down, text], …]}`: the letters' box in thousandths of the
+  frame, then how far outside it the nearest straight edge runs along the line: the end of a plate behind it, `null` when none is near.
+  One line's edge may be a door frame; the middle value over a video's captions is the plate's own margin.
+- **How:** the band is read again only when the last letters moved or hard edges came up elsewhere in it. A tight band gets 40 pixels of its own edge
+  rows above and below, or the reader misses short words. Its boxes run 2-6 thousandths past the ink. Lines are found at every such look, but the
+  words of one are read only when its own pixels changed: reading costs more than finding.
+- **The meaning is the caller's:** price tags and an app's words are told too; which are captions follows from what is spoken. Fine print (a line
+  under 20 thousandths tall) is not told: over a moving picture it was half of the work.
+- **The reader** is the sweep's: same packages, same program of its own without secrets.
+- **Speed:** 0.4-0.6 s per second of video on four free cores (19 s for 46 s, 25 s for 40 s of a busy picture), beside the batch's other items; at
+  most 170 s, then `{ok: false}`.
 
 ## Privacy (this repository is public)
 Only code lives here: no media, no job data, no URLs, no texts. Jobs reach the runner as a record id; the worker reads
