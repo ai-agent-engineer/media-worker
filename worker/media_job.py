@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run one media job of the caller's recipe off Creatomate's queue (engine/audiomix.py, engine/stills.py) or one it cannot do
-at all (engine/heal.py, engine/gaps.py, engine/sweep.py), hosted files back on the record.
+at all (engine/heal.py, engine/gaps.py, engine/sweep.py, engine/lines.py), hosted files back on the record.
 
 Job-record mode (GitHub Actions, .github/workflows/media.yml):
     media_job.py --job recXXXXXXXXXXXXXX --base appXXXXXXXXXXXXXX --table tblXXXXXXXXXXXXXX --field fldXXXXXXXXXXXXXX --key mix
@@ -15,7 +15,8 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
      a Creatomate audio body (→ WAV, engine/audiomix.py), still body (output_format jpg / png → that image, engine/stills.py)
      or heal body ({heal: 1, …} → a strip of the video without its fine-print line, engine/heal.py, 2026-12-23)
      or gaps body ({gaps: 1, source} → the video without its single black frames, engine/gaps.py, 2026-12-23)
-     or sweep body ({sweep: 1, source, clean, result, erased?} → which words of the source still show, engine/sweep.py, 2026-12-23);
+     or sweep body ({sweep: 1, source, clean, result, erased?} → which words of the source still show, engine/sweep.py, 2026-12-23)
+     or lines body ({lines: 1, source, bands} → the text lines in those rows, when and where, engine/lines.py, 2026-12-24);
      k = the caller's own id of the item (a number or a short word, unique in the batch); the sources are downloaded once.
 The worker answers in the same object (the other keys of the field and of the job stay):
     state  running -> one of
@@ -24,6 +25,7 @@ The worker answers in the same object (the other keys of the field and of the jo
                     a heal item adds heal: {ok: true, where and when the strip goes} or {ok: false, why} (its out is then that JSON)
                     a gaps item adds gaps: {ok, n, fps, found}; its out is a video only when something was found and mended
                     a sweep item adds sweep: {ok, n, moments, read, words}; its out is a picture only when words were found
+                    a lines item adds lines: {ok, n, rate, read, lines}; its out is that JSON
            refused  a body asks for something the engines do not do as Creatomate does: why (the caller renders it there);
                     a batch is refused whole, before anything is downloaded
            failed   an error: step, error
@@ -43,6 +45,7 @@ import audiomix                                   # noqa: E402
 import gaps                                       # noqa: E402
 import sweep                                      # noqa: E402
 import heal                                       # noqa: E402
+import lines                                      # noqa: E402
 import stills                                     # noqa: E402
 import run_job                                    # noqa: E402
 from run_job import say, step, http               # noqa: E402
@@ -136,7 +139,7 @@ REFUSED = (audiomix.Refused, stills.Refused)
 
 
 def batch_plan(job):
-    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'mix', body)]. Raises Refused."""
+    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'lines' | 'mix', body)]. Raises Refused."""
     items = job.get('items')
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         raise audiomix.Refused(f'a batch needs 1-{MAX_ITEMS} items')
@@ -161,6 +164,9 @@ def batch_plan(job):
             elif sweep.is_sweep(body):
                 sweep.plan(body)
                 out.append((k, 'sweep', body))
+            elif lines.is_lines(body):
+                lines.plan(body)
+                out.append((k, 'lines', body))
             elif stills.is_still(body):
                 stills.plan(body)
                 out.append((k, 'still', body))
@@ -174,7 +180,7 @@ def batch_plan(job):
 
 def run_batch(job, rec, a, W, res):
     plans = batch_plan(job)               # refuse before downloading anything
-    links = lambda kind, b: [b['source']] if kind in ('heal', 'gaps') else sweep.sources(b) if kind == 'sweep' else [e['source'] for e in b['elements']]
+    links = lambda kind, b: [b['source']] if kind in ('heal', 'gaps', 'lines') else sweep.sources(b) if kind == 'sweep' else [e['source'] for e in b['elements']]
     srcs = list(dict.fromkeys(u for _, kind, b in plans for u in links(kind, b)))
     step(f'download {len(srcs)} sources')
     t1 = time.time()
@@ -187,9 +193,10 @@ def run_batch(job, rec, a, W, res):
     res['dlSecs'] = round(time.time() - t1, 1)
     step(f'render {len(plans)} items')
     info, made = {}, []
-    # a sweep is a program of its own that reads three whole videos: it runs beside the other items, not after them
+    # a sweep (three whole videos) and a lines item (one) are programs of their own: they run beside the other items, not after them
     aside = concurrent.futures.ThreadPoolExecutor(1)
-    waits = {n: aside.submit(sweep.render_safe, body, files, os.path.join(W, f'item{n}')) for n, (_, kind, body) in enumerate(plans) if kind == 'sweep'}
+    waits = {n: aside.submit((sweep if kind == 'sweep' else lines).render_safe, body, files, os.path.join(W, f'item{n}'))
+             for n, (_, kind, body) in enumerate(plans) if kind in ('sweep', 'lines')}
     for n, (k, kind, body) in enumerate(plans):
         if kind == 'still':
             path = os.path.join(W, f'item{n}.{body["output_format"]}')
@@ -211,6 +218,11 @@ def run_batch(job, rec, a, W, res):
             r = waits[n].result()
             path, mime = r['path'], r['mime']
             say(f'sweep {"ok" if r["sweep"]["ok"] else "not read"}, {len(r["sweep"].get("words") or [])} found, waited {time.time() - t2:.0f} s')
+        elif kind == 'lines':
+            t2 = time.time()
+            r = waits[n].result()
+            path, mime = r['path'], r['mime']
+            say(f'lines {"ok" if r["lines"]["ok"] else "not read"}, {r["lines"].get("read") or 0} looks read, waited {time.time() - t2:.0f} s')
         else:
             wd = os.path.join(W, f'item{n}')
             os.makedirs(wd, exist_ok=True)
@@ -231,7 +243,7 @@ def run_batch(job, rec, a, W, res):
             urls = list(ex.map(up, made))
     else:
         urls = [m[1] for m in made]
-    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'heal', 'gaps', 'sweep')
+    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'heal', 'gaps', 'sweep', 'lines')
     res['outs'] = [{'k': k, 'out': u, **{x: r[x] for x in keep if x in r}} for (k, _, _, r), u in zip(made, urls)]
     res['renders'] = len(made)
 
