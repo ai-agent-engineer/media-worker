@@ -112,6 +112,7 @@ come from the same page.
 | `engine/gaps.py` | a batch item too: single black frames of a finished video replaced by the next frame (below) |
 | `engine/sweep.py` | a batch item too: words of the source that still show in the finished video, every frame read (below) |
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
+| `engine/lift.py` | a batch item too: captions on a see-through plate taken off a video, the plate by its own sum, the letters from the frames beside (below) |
 | `engine/level.py` | a batch item and a function for the other engines: a finished video at one loudness, its picture copied (below) |
 | `engine/tiles.py` | a batch item too: chosen frames of a video, very small and side by side, in one picture (below) |
 | `engine/grid.py` | a batch item too: sheets of small grey cells from many moments of one or two videos, all sheets from one pass (below) |
@@ -388,13 +389,31 @@ for a second between two of them; this looks six times a second.
 - **Speed:** 0.4-0.6 s per second of video on four free cores (19 s for 46 s, 25 s for 40 s of a busy picture), beside the batch's other items; at
   most 170 s, then `{ok: false}`.
 
+### Captions on a see-through plate (`engine/lift.py`, batch item `{lift: 1, source, bands, keep}`, 2026-12-24)
+An eraser that redraws the picture where it finds letters did not find them on a dark plate that lets a fifth of the picture through, or took the
+words and left the plate, or painted other hands. Such a plate hides nothing: inside it stands `through` x the picture + a constant.
+- **In:** `bands` as for `lines`; an upright 8 bit 4:2:0 video with a steady frame rate, at most 150 s. `keep: [[from, to], …]` (optional): seconds
+  that stay as they are, for shots the caller does not show from this file (a scrolling app screen gives the letters no frame to be filled from).
+- **Out:** the video without those captions (H.264, no sound, same size, rate and number of frames) and `lift: {ok, pages, frames, plates, done, opaque,
+  unclear, dense, …}`, with `lines` beside it: this item reads the bands first. Nothing to take off, or it could not be done: `lift: {ok: false, why}`, the
+  file is that JSON, `lines` are there all the same.
+- **How:** the head of the file. The plate's kind, the middle, the padding and the rows are the same for all captions of a video, so a side that nothing
+  shows (a dark coat) is placed by the others. Every side is proven again on the caption's own frames; what does not hold stays in the video. A dark
+  outline of the letters is measured and goes with them; a legal line that a plate reaches stays whole. Letters that hide more than half of their
+  plates (thick ones with a thick outline: `dense`) stay for the eraser: too much would have to be painted. Common ones hide 28-43 %.
+- **Measured on 21 of the caller's sources:** black plates let exactly 20 or 40 % through, one is dark grey, one blue; the middle of a video's plates
+  agrees to 1-3 pixels, the constant to a part of a level.
+- **What stays visible:** scraps where a hand moves fast under big letters, smooth patches where an app scrolls under them and no frame shows the place.
+  Lay a new caption on the same spot, as the caller does, and little of it is seen.
+- **Speed:** 1-2 minutes for 30-45 s of video on four free cores, the reading apart; at most 330 s in all, then `{ok: false}`.
+
 ### Sheets of cells (`engine/grid.py`, batch item `{grid: 1, src, t, w, h, top, ch, cols}`, 2026-12-24)
 - **What for:** the caller's text-free copy measures letters by comparing the source with its cleaned copy, strip beside strip, 7-15 times a
   second, and finds the cuts on rows of 45 x 80 px frames: 9-55 sheets of 8-124 cells a video. As Creatomate renders that was 18-20 s a
   sheet in one queue for the whole account.
 - **Out:** one grey PNG per item. Cell `j * len(src) + i` = the frame of `src[i]` at `t[j]`, scaled to cover `w` x `h`, `ch` rows of it from row
   `top` down; `t[j]: null` = black cells. All grids of a batch come from one pass over each video.
-- **Same as Creatomate, measured** on five real jobs (158 sheets, 2026-12-24): 99 % of the pixels within 2-3 of 255 levels, every frame the
+- **Same as Creatomate, measured** on five real jobs (155 sheets, 2026-12-24): 99 % of the pixels within 2-3 of 255 levels, every frame the
   same one. The caller's own measuring gave the same cuts and moves to the frame, and text masks that agree on 99 % of their area (the
   rest are borderline boxes, both ways).
 - **Rules the match needed:** a cell pixel is the mean of a square of 2^floor(log2(1 / scale)) frame pixels around its centre (2 at half size, 16
