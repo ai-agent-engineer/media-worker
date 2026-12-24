@@ -27,6 +27,7 @@ The worker merges its answer into the same JSON (the caller's keys stay):
            failed   an error or the check of the result failed after the tries: step, error
     run, at (UTC start), secs, readBefore, readAfter, fixes, metrics
 A run starts by dropping the last run's keys (RUN_KEYS), so an old `out` never stands beside a new failure.
+A newer job (another src or want) in the field, or one that has its answer already, is left alone: endcard_job.py.
 
 The repository is public, and so are its Actions logs: nothing from the record or the image (URLs, words, prompts) is
 printed; stdout gets step names, counts and timings only."""
@@ -41,7 +42,7 @@ sys.path.insert(0, HERE)
 import staticfix as sf                            # noqa: E402
 import run_job                                    # noqa: E402
 from run_job import say, step, http, download     # noqa: E402
-from endcard_job import Field, host, ID           # noqa: E402
+from endcard_job import Field, Replaced, host, ID # noqa: E402
 
 RUN_KEYS = ('state', 'run', 'at', 'secs', 'step', 'error', 'why', 'out', 'bytes', 'md5Fixed', 'fixes', 'qa',
             'readBefore', 'readAfter', 'metrics', 'tryN')
@@ -148,7 +149,7 @@ def main():
     if not a.spec:
         for k, rx in ID.items():
             if not re.fullmatch(rx, getattr(a, k) or ''): sys.exit(f'bad --{k}')
-        rec = Field(a.base, a.table, a.job, a.field, run_keys=RUN_KEYS)
+        rec = Field(a.base, a.table, a.job, a.field, run_keys=RUN_KEYS, inputs=('src', 'want'))
     stem = f'{a.job or "local"}-{os.environ.get("GITHUB_RUN_ID", "local")}'
     hosted = lambda p, name, mime: host(p, f'{stem}-{name}', mime)
     t0 = time.time()
@@ -156,7 +157,8 @@ def main():
     try:
         step('read job')
         if rec:
-            job = rec.read()
+            job = rec.take()
+            if job is None: return say('this job has its answer already: nothing to do')
             rec.write({'state': 'running', 'run': os.environ.get('GITHUB_RUN_ID'),
                        'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, fresh=True)
         else:
@@ -206,13 +208,17 @@ def main():
         if rec: rec.write(res)
         else: print(json.dumps(res, indent=1, ensure_ascii=False))
         step(f'end: {res["state"]}')
+    except Replaced as e:
+        say(f'{e}')
     except Exception as e:
         run_job.LOG.write(traceback.format_exc()); run_job.LOG.flush()
         err = {'state': 'failed', 'step': run_job.STEP['name'], 'error': str(e)[:1500], 'secs': round(time.time() - t0, 1)}
         say(f'failed at «{run_job.STEP["name"]}»')
-        if rec:
+        if rec and rec.job:
             try: rec.write({**res, **err})
+            except Replaced as x: return say(f'{x}')
             except Exception: say('could not write the failure to the record')
+        elif rec: say('the job could not be read: nothing written, its caller starts it again')
         else: print(json.dumps({**res, **err}, indent=1, ensure_ascii=False))
         sys.exit(1)
 

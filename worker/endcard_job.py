@@ -18,6 +18,9 @@ The worker merges its answer into the same JSON (the caller's keys stay):
            failed   an error or a failed check: step, error
     run, at (UTC start), secs, cutAt, cardS, heldS, crf, bytes, checks, matchDiff
 A run starts by dropping the last run's keys (RUN_KEYS), so an old `out` never stands beside a new failure.
+The caller may write a newer job (another src or card) into the field while a run works, or put a state of its own there:
+the run then writes nothing more, and the newer job's own run, which waited for this one, does that job. A job that has its
+answer already is left alone (a second start of the same job); a failed one is tried again.
 
 The repository is public, and so are its Actions logs: nothing from the record (URLs, names, field values) is printed;
 stdout gets step names, counts and timings only."""
@@ -33,23 +36,40 @@ from run_job import say, step, http, download     # noqa: E402
 ID = {'job': r'rec[A-Za-z0-9]{14}', 'base': r'app[A-Za-z0-9]{14}', 'table': r'tbl[A-Za-z0-9]{14}', 'field': r'fld[A-Za-z0-9]{14}'}
 RUN_KEYS = ('state', 'run', 'at', 'secs', 'step', 'error', 'why', 'out', 'sheet', 'cutAt', 'cardS', 'heldS', 'crf',
             'bytes', 'checks', 'matchDiff')
+WAITS = (None, '', 'sent', 'running', 'failed')     # a job with no answer yet (one run per record at a time: running = a run that died)
+
+
+class Replaced(Exception):
+    """The field no longer holds the job this run took."""
+    def __str__(self): return 'the field holds another job by now: nothing written'
 
 
 class Field:
     """One long-text JSON field of one record, addressed by field id (survives a field rename)."""
-    def __init__(self, base, table, rec, field, run_keys=RUN_KEYS):
+    def __init__(self, base, table, rec, field, run_keys=RUN_KEYS, inputs=('src', 'card')):
         self.url = f'https://api.airtable.com/v0/{base}/{table}/{rec}'
         self.h = {'Authorization': 'Bearer ' + os.environ['AIRTABLE_TOKEN']}
         self.field = field
         self.run_keys = run_keys      # the keys a new run drops (static_job.py has its own)
+        self.inputs = inputs          # the keys an answer is made from (static_job.py has its own)
+        self.job = None
 
     def read(self):
         f = http('GET', self.url + '?returnFieldsByFieldId=true', headers=self.h).get('fields', {})
         try: return json.loads(f.get(self.field) or '{}')
         except ValueError: raise RuntimeError('the job field is not JSON') from None
 
+    def take(self):
+        """The job this run works on, or None when it has its answer already."""
+        job = self.read()
+        if job.get('state') not in WAITS: return None
+        self.job = job
+        return job
+
     def write(self, upd, fresh=False):
+        """The answer merged into the job it was made from (the check and the merge use the same read)."""
         o = self.read()
+        if o.get('state') not in WAITS or any(o.get(k) != self.job.get(k) for k in self.inputs): raise Replaced
         if fresh: o = {k: v for k, v in o.items() if k not in self.run_keys}
         o.update(upd)
         http('PATCH', self.url, {'fields': {self.field: json.dumps(o, ensure_ascii=False, indent=1)}}, headers=self.h)
@@ -88,7 +108,8 @@ def main():
     try:
         step('read job')
         if rec:
-            job = rec.read()
+            job = rec.take()
+            if job is None: return say('this job has its answer already: nothing to do')
             if job.get('v') != 1 or not job.get('src') or not job.get('card'): raise RuntimeError('job v1 with src + card expected')
             rec.write({'state': 'running', 'run': os.environ.get('GITHUB_RUN_ID'),
                        'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, fresh=True)
@@ -132,13 +153,17 @@ def main():
         if rec: rec.write(res)
         else: print(json.dumps(res, indent=1))
         step(f'end: {res["state"]}')
+    except Replaced as e:
+        say(f'{e}')
     except Exception as e:
         run_job.LOG.write(traceback.format_exc()); run_job.LOG.flush()
         err = {'state': 'failed', 'step': run_job.STEP['name'], 'error': str(e)[:1500], 'secs': round(time.time() - t0, 1)}
         say(f'failed at «{run_job.STEP["name"]}»')
-        if rec:
+        if rec and rec.job:
             try: rec.write({**res, **err})
+            except Replaced as x: return say(f'{x}')
             except Exception: say('could not write the failure to the record')
+        elif rec: say('the job could not be read: nothing written, its caller starts it again')
         else: print(json.dumps({**res, **err}, indent=1))
         sys.exit(1)
 
