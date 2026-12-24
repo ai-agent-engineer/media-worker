@@ -211,6 +211,8 @@ file kept. ffmpeg + numpy only, no generated pixels, no renders.
   source (≤ 6); three frames of the slot equal the new card (≤ 5). A contact sheet goes with the result for a look.
 - **Contract:** inputs = record, base, table and the id of one long-text field holding the job JSON
   (`{v: 1, src, card, …}`); the answer is merged into the same JSON (`worker/endcard_job.py` docstring).
+  An answer goes only into the job it was made from: when the caller has written a newer one meanwhile (another file,
+  card or wish), or the job has its answer already, the run writes nothing (`tests/test_jobs.py`).
 
 ## Static image fixes (`engine/staticfix.py`, workflow `static.yml`)
 A third job: a still ad image is read by a vision model and, when it breaks the caller's wants, only the regions that
