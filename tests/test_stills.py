@@ -142,12 +142,13 @@ class Stills(unittest.TestCase):
         with self.assertRaises(stills.Refused):
             stills.render(self.full(0.5), {URL: p}, os.path.join(self.tmp, 'y.jpg'))
 
-    def test_a_batch_holds_60_items(self):
-        # 40 until 2026-12-23: a job of 41 stills fell back to the slow way and lost its fine-print items with it
+    def test_a_batch_holds_120_items(self):
+        # 40 until 2026-12-23: a job of 41 stills fell back to the slow way and lost its fine-print items with it; 60 until 2026-12-24
+        # (the sheets of a long video, engine/grid.py)
         still = {'output_format': 'jpg', 'width': 72, 'height': 128, 'snapshot_time': 1,
                  'elements': [{'type': 'video', 'source': 'https://v3b.fal.media/files/b/x/clip.mp4', 'fit': 'cover', 'time': 0}]}
-        self.assertEqual(len(media_job.batch_plan({'items': [{'k': n, 'body': still} for n in range(60)]})), 60)
-        for n in (0, 61):
+        self.assertEqual(len(media_job.batch_plan({'items': [{'k': n, 'body': still} for n in range(120)]})), 120)
+        for n in (0, 121):
             with self.assertRaises(media_job.audiomix.Refused):
                 media_job.batch_plan({'items': [{'k': i, 'body': still} for i in range(n)]})
 
