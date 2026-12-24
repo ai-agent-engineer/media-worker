@@ -281,6 +281,23 @@ class Parts(unittest.TestCase):
         plates, on, full, wrong = lift.settle(F, V, [one, twin])
         self.assertEqual((plates, one.on, full, wrong), ([one], every, {one: every}, 0), 'the frame the other one took and does not keep')
 
+    def test_a_plate_goes_on_while_its_whole_rim_stands_and_no_other_is_there(self):
+        F, V = [(n,) for n in range(90)], {'fps': 30}
+        frames = lambda plates: [sorted(n for n in p.on) for p in lift.settle(F, V, plates)[0]]
+        there = lambda a, b, words=1e9: lambda n: ((1.0, 0.97 if n <= words else 0.0) if a <= n <= b else (0.0, 0.0))
+        # found on a frame before anybody read it, then read: the first of the two ends in front of the caption's last frame
+        self.assertEqual(frames([self.Said(0.15, 0.2, there(4, 18)), self.Said(0.2, 0.65, there(4, 18))]), [list(range(4, 19))])
+        # an empty plate for 0.6 s after its words
+        self.assertEqual(frames([self.Said(1, 1.3, there(30, 58, words=39))]), [list(range(30, 59))])
+        # past the time round its words (10 frames) only what is wholly there goes on: not a fade, and nothing where its rim cannot tell
+        fades = lambda n: (0.0, 0.0) if n < 30 or n > 60 else (1.0, 0.97) if n < 45 else (0.5, 0.0)
+        self.assertEqual(frames([self.Said(1, 1.3, fades)]), [list(range(30, 51))])
+        dark = lambda n: (None, 0.97 if 30 <= n < 40 else 0.0)
+        self.assertEqual(frames([self.Said(1, 1.3, dark)]), [list(range(30, 40))])
+        # the next caption stands in the same place, the first one's rim would fit it too
+        self.assertEqual(frames([self.Said(1, 1.3, there(30, 80, words=39)), self.Said(1.35, 1.9, lambda n: (1.0, 0.99) if 40 <= n <= 60 else (0.0, 0.0))]),
+                         [list(range(30, 40)), list(range(40, 61))])
+
     def test_print_is_a_line_that_stands_on_the_plate(self):
         def found(*bits):
             """What Print keeps of these bright boxes (x, y, w, h), which stand still while the picture under them changes; the plate is x 60-340, y 60-140"""
