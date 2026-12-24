@@ -114,6 +114,7 @@ come from the same page.
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
 | `engine/level.py` | a batch item and a function for the other engines: a finished video at one loudness, its picture copied (below) |
 | `engine/tiles.py` | a batch item too: chosen frames of a video, very small and side by side, in one picture (below) |
+| `engine/grid.py` | a batch item too: sheets of small grey cells from many moments of one or two videos, all sheets from one pass (below) |
 | `engine/cut.py` | a batch item too: a finished video cut into a shorter one, exact to the frame, its sound joined (below) |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
@@ -384,6 +385,20 @@ for a second between two of them; this looks six times a second.
 - **The reader** is the sweep's: same packages, same program of its own without secrets.
 - **Speed:** 0.4-0.6 s per second of video on four free cores (19 s for 46 s, 25 s for 40 s of a busy picture), beside the batch's other items; at
   most 170 s, then `{ok: false}`.
+
+### Sheets of cells (`engine/grid.py`, batch item `{grid: 1, src, t, w, h, top, ch, cols}`, 2026-12-24)
+- **What for:** the caller's text-free copy measures letters by comparing the source with its cleaned copy, strip beside strip, 7-15 times a
+  second, and finds the cuts on rows of 45 x 80 px frames: 9-55 sheets of 8-124 cells a video. As Creatomate renders that was 18-20 s a
+  sheet in one queue for the whole account.
+- **Out:** one grey PNG per item. Cell `j * len(src) + i` = the frame of `src[i]` at `t[j]`, scaled to cover `w` x `h`, `ch` rows of it from row
+  `top` down; `t[j]: null` = black cells. All grids of a batch come from one pass over each video.
+- **Same as Creatomate, measured** on five real jobs (158 sheets, 2026-12-24): 99 % of the pixels within 2-3 of 255 levels, every frame the
+  same one. The caller's own measuring gave the same cuts and moves to the frame, and text masks that agree on 99 % of their area (the
+  rest are borderline boxes, both ways).
+- **Rules the match needed:** a cell pixel is the mean of a square of 2^floor(log2(1 / scale)) frame pixels around its centre (2 at half size, 16
+  at a 24th, not 24); a square between two rows counts their parts; a file tagged BT.709 is read with BT.709 colours, one without a tag
+  with BT.601.
+- **Time:** 55 sheets of a 70 s video 30-37 s on 4 cores (half of it is packing the PNGs), against 16 minutes in the queue.
 
 ## Privacy (this repository is public)
 Only code lives here: no media, no job data, no URLs, no texts. Jobs reach the runner as a record id; the worker reads

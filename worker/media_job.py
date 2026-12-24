@@ -20,6 +20,8 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
      or lines body ({lines: 1, source, bands} → the text lines in those rows, when and where, engine/lines.py, 2026-12-24)
      or level body ({level: 1, source} → the video at -14 LUFS, its picture copied, engine/level.py, 2026-12-24)
      or tiles body ({tiles: 1, source, fps, w, h, rows} → those frames of the video, very small, in one picture, engine/tiles.py, 2026-12-24)
+     or grid body ({grid: 1, src, t, …} → a sheet of small grey cells, a png, engine/grid.py, 2026-12-24: all grids of a batch are
+     drawn from one pass over each video)
      or cut body ({cut: 1, source, fps, width, height, video, audio, level?} → the video cut shorter, engine/cut.py, 2026-12-24);
      k = the caller's own id of the item (a number or a short word, unique in the batch); the sources are downloaded once.
 The worker answers in the same object (the other keys of the field and of the job stay):
@@ -50,6 +52,7 @@ sys.path.insert(0, HERE)
 import audiomix                                   # noqa: E402
 import cut                                        # noqa: E402
 import gaps                                       # noqa: E402
+import grid                                       # noqa: E402
 import sweep                                      # noqa: E402
 import heal                                       # noqa: E402
 import level                                      # noqa: E402
@@ -64,7 +67,7 @@ ID = {'job': r'rec[A-Za-z0-9]{14}', 'base': r'app[A-Za-z0-9]{14}', 'table': r'tb
 RUN_KEYS = ('state', 'run', 'at', 'secs', 'step', 'error', 'why', 'out', 'ran', 'seconds', 'expected', 'elements', 'sources',
             'peakDb', 'rmsDb', 'gainDb', 'bytes', 'dlSecs', 'outs', 'renders')
 KINDS = ('mix', 'batch')
-MAX_ITEMS = 60   # 40 until 2026-12-23: a 41-still job fell back to the slow way; 40 items take 33-57 s of the caller's 8 min
+MAX_ITEMS = 120  # 40 until 2026-12-23, 60 until 2026-12-24: 40 stills take 33-57 s of the caller's 8 min, the 55 grids of a 70 s video about as long
 # sources come from the caller's own providers only (fal storage, Creatomate's output bucket, WaveSpeed's media CDN, where the
 # recipe's clean copies live): a job record somebody edited by hand cannot make the runner fetch anything else
 HOSTS = re.compile(r'(?:[a-z0-9-]+\.)*(?:fal\.media|fal\.ai|backblazeb2\.com)|d2h7xmz5gqybh9\.cloudfront\.net')
@@ -148,7 +151,7 @@ REFUSED = (audiomix.Refused, stills.Refused)
 
 
 def batch_plan(job):
-    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'lines' | 'cut' | 'tiles' | 'level' | 'mix', body)]. Raises Refused."""
+    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'lines' | 'cut' | 'tiles' | 'level' | 'grid' | 'mix', body)]. Raises Refused."""
     items = job.get('items')
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         raise audiomix.Refused(f'a batch needs 1-{MAX_ITEMS} items')
@@ -182,6 +185,9 @@ def batch_plan(job):
             elif tiles.is_tiles(body):
                 tiles.plan(body)
                 out.append((k, 'tiles', body))
+            elif grid.is_grid(body):
+                grid.plan(body)
+                out.append((k, 'grid', body))
             elif level.is_level(body):
                 level.plan(body)
                 out.append((k, 'level', body))
@@ -198,7 +204,8 @@ def batch_plan(job):
 
 def run_batch(job, rec, a, W, res):
     plans = batch_plan(job)               # refuse before downloading anything
-    links = lambda kind, b: [b['source']] if kind in ('heal', 'gaps', 'lines', 'cut', 'tiles', 'level') else sweep.sources(b) if kind == 'sweep' else [e['source'] for e in b['elements']]
+    links = lambda kind, b: ([b['source']] if kind in ('heal', 'gaps', 'lines', 'cut', 'tiles', 'level') else sweep.sources(b) if kind == 'sweep'
+                             else b['src'] if kind == 'grid' else [e['source'] for e in b['elements']])
     srcs = list(dict.fromkeys(u for _, kind, b in plans for u in links(kind, b)))
     step(f'download {len(srcs)} sources')
     t1 = time.time()
@@ -215,8 +222,15 @@ def run_batch(job, rec, a, W, res):
     aside = concurrent.futures.ThreadPoolExecutor(1)
     waits = {n: aside.submit((sweep if kind == 'sweep' else lines).render_safe, body, files, os.path.join(W, f'item{n}'))
              for n, (_, kind, body) in enumerate(plans) if kind in ('sweep', 'lines')}
+    grids = {n: os.path.join(W, f'item{n}.png') for n, (_, kind, _) in enumerate(plans) if kind == 'grid'}
+    if grids:                             # together: every sheet is filled from the same pass over its videos
+        t2 = time.time()
+        drawn = dict(zip(grids, grid.render_all([(plans[n][2], path) for n, path in grids.items()], files)))
+        say(f'{len(grids)} grids, {sum(r["elements"] for r in drawn.values())} cells, {time.time() - t2:.0f} s')
     for n, (k, kind, body) in enumerate(plans):
-        if kind == 'still':
+        if kind == 'grid':
+            path, mime, r = grids[n], 'image/png', drawn[n]
+        elif kind == 'still':
             path = os.path.join(W, f'item{n}.{body["output_format"]}')
             r = stills.render(body, files, path, info)
             mime = 'image/png' if body['output_format'] == 'png' else 'image/jpeg'
