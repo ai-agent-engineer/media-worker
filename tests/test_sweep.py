@@ -101,6 +101,28 @@ class Sweep(unittest.TestCase):
         self.assertEqual(r['words'], [])
         self.assertEqual(r['moments'], 2)               # 90 frames are read once in every 45
 
+    def test_the_quick_sums_say_what_the_plain_ones_say(self):
+        # edges() works on 16 bits and looks at the result only where something is gone; here the same rule, written out on whole 32-bit frames
+        rng = np.random.default_rng(7)
+        noise = lambda: cv2.GaussianBlur(rng.integers(0, 256, (240, 180), dtype=np.uint8), (0, 0), 1.2)
+        grad = lambda a: (cv2.Sobel(a, cv2.CV_32F, 1, 0, ksize=3).astype(np.int64), cv2.Sobel(a, cv2.CV_32F, 0, 1, ksize=3).astype(np.int64))
+        s = cv2.normalize(noise(), None, 0, 255, cv2.NORM_MINMAX)
+        s[60:120, 40:140] = 255 * (np.indices((60, 100)).sum(0) // 9 % 2)            # hard black and white edges: the largest sums there are
+        c = np.where(np.indices(s.shape)[0] < 150, 120, s).astype(np.uint8)          # erased down to row 150
+        r = np.where(np.indices(s.shape)[1] < 90, s, noise()).astype(np.uint8)        # the left half of it still there
+        (sx, sy), (cx, cy), (rx, ry) = grad(s), grad(c), grad(r)
+        a = np.abs(sx) + np.abs(sy)
+        gone = (a > 160) & (5 * (np.abs(cx) + np.abs(cy)) < 2 * a)
+        along, own = sx * rx + sy * ry, sx * sx + sy * sy
+        seen = gone & (along > 0.6 * own) & (along < 1.6 * own)
+        self.assertGreaterEqual(a.max(), 1500)
+        self.assertGreater(seen.sum(), 500)
+        self.assertGreater((gone & ~seen).sum(), 500)
+        for x, y in zip(sweep.edges(s, c, r), (gone, seen)):
+            np.testing.assert_array_equal(x, y)
+        few = sweep.edges(s, s, r)                                                    # nothing erased: nothing to look for
+        self.assertEqual((int(few[0].sum()), int(few[1].sum())), (0, 0))
+
     def test_what_a_sweep_body_may_hold(self):
         good = {'sweep': 1, 'source': S, 'clean': C, 'result': R}
         self.assertEqual(sweep.sources(good), [S, C, R])

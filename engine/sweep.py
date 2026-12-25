@@ -31,7 +31,7 @@ from stills import ENV, Refused, probe, sniff
 READER = ['rapidocr==3.10.1', 'onnxruntime==1.32.0', 'opencv-python-headless==5.0.0.93', 'numpy==2.5.3', 'pillow==13.0.0']
 W, H, FPS = 540, 960, 30
 TX, TY = 54, 24                 # a tile
-EDGE, GONE = 160, 0.4           # an edge of the source; under this share of it in the clean copy = erased
+EDGE, GONE = 160, (2, 5)        # an edge of the source; under this share of it (2/5) in the clean copy = erased
 MANY, SHARE = 60, 0.55          # a tile is flagged with this many erased edges, this share of them seen in the result
 LIKE = (0.6, 1.6)               # seen: the result's edge along the source's own, times as strong
 NEAR, PIECE = 3, 45             # frames: flagged frames this close are one moment; a longer moment is read once in every PIECE
@@ -84,21 +84,28 @@ def _frames(path, first=0):
 
 
 def _grad(a):
-    import cv2, numpy as np
-    return cv2.Sobel(a, cv2.CV_16S, 1, 0, ksize=3).astype(np.int32), cv2.Sobel(a, cv2.CV_16S, 0, 1, ksize=3).astype(np.int32)
+    import cv2
+    return cv2.Sobel(a, cv2.CV_16S, 1, 0, ksize=3), cv2.Sobel(a, cv2.CV_16S, 0, 1, ksize=3)
 
 
 def edges(s, c, r):
-    """(erased, seen) masks of one frame: the source's edges gone from the clean copy, and those of them the result still has."""
-    import numpy as np
+    """(erased, seen) masks of one frame: the source's edges gone from the clean copy, and those of them the result still has.
+    16-bit sums (an edge is at most 2 x 1020), and the result is looked at only where something is gone: a third of the time it took
+    on whole 32-bit frames (2026-12-25: a video of 132 s did not end within SECONDS)."""
+    import cv2, numpy as np
     (sx, sy), (cx, cy) = _grad(s), _grad(c)
-    a = np.abs(sx) + np.abs(sy)
-    gone = (a > EDGE) & (np.abs(cx) + np.abs(cy) < a * GONE)
-    if gone.sum() < MANY:
-        return gone, gone & False
+    a = cv2.add(cv2.absdiff(sx, 0), cv2.absdiff(sy, 0))
+    left = cv2.add(cv2.absdiff(cx, 0), cv2.absdiff(cy, 0))
+    gone = (a > EDGE) & (left * GONE[1] < a * GONE[0])
+    seen = np.zeros_like(gone)
+    if np.count_nonzero(gone) < MANY:
+        return gone, seen
+    at = np.flatnonzero(gone)
     rx, ry = _grad(r)
-    along, own = sx * rx + sy * ry, sx * sx + sy * sy
-    return gone, gone & (along > own * LIKE[0]) & (along < own * LIKE[1])
+    ax, ay, bx, by = (m.ravel()[at].astype(np.int32) for m in (sx, sy, rx, ry))
+    along, own = ax * bx + ay * by, ax * ax + ay * ay
+    seen.ravel()[at] = (along > own * LIKE[0]) & (along < own * LIKE[1])
+    return gone, seen
 
 
 def flag(gone, seen):
