@@ -13,7 +13,7 @@ The math, per pixel p of the line (letters, their soft edge, their shadow):
    frames of the brightness steps between neighbours keeps, whatever the pictures were (Dekel et al. 2017 read watermarks so).
 3. ground(p, t) is estimated from the pixels around the letters (normalized convolution, fine to coarse), and keep / add are fitted
    over the sampled frames, frames with a flat ground there counting most and frames that do not fit (a bar of the app right under
-   the letters) hardly at all. What the fit still misses at a dark, a middle and a light ground is kept beside it (`off`).
+   the letters) hardly at all. What the fit still misses at five grounds from dark to white is kept beside it (`off`).
 4. Healing a frame: ground = (seen - add) / keep where keep is large enough (edges and shadow come back exactly), and the
    strokes themselves are filled from those pixels and the ground next to them; letters one can see through are computed back too.
 A frame on which the line does not show (its strength is measured on every frame) is passed on untouched.
@@ -28,6 +28,11 @@ import concurrent.futures, json, math, os, re, subprocess
 
 import numpy as np
 
+try:
+    import cv2                # the worker itself runs without it, lift.py's program has it: the same sums, ten times faster
+except ImportError:
+    cv2 = None
+
 import stills
 from stills import ENV, Refused, probe, sniff
 
@@ -37,9 +42,14 @@ LIGHT = 140               # a letter pixel's darkest channel stays over this ...
 SHARE = 6                 # ... in all but this share of the sampled frames (percent)
 REACH = (4, 6, 4, 6)      # the soft edge and the shadow round a letter pixel: left, right, up, down (px of a 1080-wide frame)
 KEEP = 0.45               # ground seen through at least this much is computed back, under it the pixel is filled
+HALO, EVEN = 1.25, 1.05   # how light a pixel beside a letter may come through; white alone explains a pixel when its misses are at most so many times those of letters and shadow
 GLASS = 0.12              # letters that let at least this much of the picture through are computed back, not filled
-SIGMAS = (1.0, 2.0, 4.0, 8.0)
-KNOTS = (25.0, 130.0, 235.0)      # dark, middle and light ground
+SIGMAS = (1.0, 2.0, 4.0, 8.0, 16.0)      # the last one reaches over three lines set close: nothing nearer is free of letters there
+FREE = 60                 # grey levels a pixel computed back may lie past black and white: cut there, its noise would no longer be even (a white screen came out 4 levels grey)
+APART, OUT = 9.0, (12.0, 4.0)     # a letter is so many grey levels lighter than what stands within OUT px (1080 wide) round it, on nearly every frame; the second look is for a light ground
+OWN = 60.0, 6.0           # what a pixel's own frames say it misses (its light, its colour) is believed half when so many frames say it
+NOISE, EVENLY = (1.0, 10.0), 4.0  # grey levels: the least and the most noise a packed video is believed to have; a ground that varies less is an even one, noise is read there
+KNOTS = (25.0, 90.0, 160.0, 215.0, 252.0)     # from a dark ground to a white app screen
 WIDE = {'reach': 44, 'sigmas': (3, 4.5, 6.5, 9, 12, 16), 'shifts': (0, 2, 4, 7), 'step': 0.05, 'explains': 0.05, 'dark': 0.97, 'edge': 0.985}
 PAD = 24                  # context rows above and below the line
 MAX_OUT = 45.0            # s of output
@@ -118,6 +128,9 @@ def _decode(path, fmt, t0, secs, rect, extra=''):
 def _blur(a, s):
     """Gaussian blur over the last two axes (edges repeated)."""
     r = max(1, int(3 * s + 0.5))
+    if cv2 is not None and a.dtype == np.float32:
+        one = lambda p: cv2.GaussianBlur(p, (2 * r + 1,) * 2, s, borderType=cv2.BORDER_REPLICATE)
+        return np.stack([one(p) for p in a.reshape(-1, *a.shape[-2:])]).reshape(a.shape)
     x = np.arange(-r, r + 1)
     k = np.exp(-x * x / (2 * s * s)).astype(np.float32)
     k /= k.sum()
@@ -138,6 +151,10 @@ def _far(a, s):
     """_blur for a wide s, made on a picture 2 or 4 times smaller: where the ground is guessed from that far, its detail does not matter."""
     q = 2 if s < 8 else 4
     h, w = a.shape[-2:]
+    if cv2 is not None and a.dtype == np.float32:
+        small = lambda p: cv2.resize(cv2.copyMakeBorder(p, 0, -h % q, 0, -w % q, cv2.BORDER_REPLICATE), (-(-w // q), -(-h // q)), interpolation=cv2.INTER_AREA)
+        wide = lambda p: cv2.resize(p, (p.shape[1] * q, p.shape[0] * q), interpolation=cv2.INTER_LINEAR)[:h, :w]
+        return np.stack([wide(p) for p in _blur(np.stack([small(p) for p in a.reshape(-1, h, w)]), s / q)]).reshape(a.shape)
     a = np.pad(a, [(0, 0)] * (a.ndim - 2) + [(0, -h % q), (0, -w % q)], mode='edge')
     a = _blur(a.reshape(*a.shape[:-2], a.shape[-2] // q, q, a.shape[-1] // q, q).mean((-3, -1)), s / q)
     for ax, n in ((a.ndim - 2, h), (a.ndim - 1, w)):
@@ -199,8 +216,8 @@ def _line(letters, k):
 
 def _knots(v):
     """How near a brightness is to each of the KNOTS (they add up to 1)."""
-    a, b = (np.clip((v - KNOTS[i]) / (KNOTS[i + 1] - KNOTS[i]), 0, 1) for i in (0, 1))
-    return np.stack([1 - a, a - b, b])
+    past = [np.ones_like(v), *(np.clip((v - a) / (b - a), 0, 1) for a, b in zip(KNOTS, KNOTS[1:])), np.zeros_like(v)]
+    return np.stack([p - q for p, q in zip(past, past[1:])])
 
 
 def _steps(F, ax):
@@ -251,14 +268,56 @@ def _shadow(F, L, near, k):
     return wide if all_ > 0 and 1 - err / all_ >= WIDE['explains'] and wide.min() <= WIDE['dark'] else none
 
 
+def above(f, s):
+    """How much lighter each pixel of a frame is than what stands within s pixels round it"""
+    y = f.astype(np.float32).mean(-1)
+    return (y - _far(y[None], s)[0]).astype(np.float16)
+
+
 def learn(F, k=1.0, more=(False, False)):
     """The line's model from sampled frames F (n, h, w, 3) of its time: {'a', 'b' (rows with context), 'M', 'S' (keep), 'add', 'off', 'T' (how far
     a pixel computed back is trusted), 'wide', 'L', 'glass', 'n'} or {'why'}. k = frame width / 1080, more = whether the picture goes on above / below F."""
+    if len(F) < LIMITS['frames']:
+        return {'why': f'only {len(F)} frames show the line'}
+    light = np.percentile(F.min(-1), SHARE, axis=0) > LIGHT
+    for out in OUT:
+        # a floor, a wall or a pair of trousers can stay as light as the letters in every scene (3438: 455 rows of «letters»): a letter also stands out from what is round it
+        m = _model(F, light & (np.percentile(np.stack(_each(lambda f: above(f, out * k), F)), 15, axis=0) > APART), k, more)
+        if not m.get('why'):
+            break
+    return m
+
+
+def _bend(s, over, much, one):
+    """What the straight line of a pixel misses at each of KNOTS (over / much = the sum and the weight of its misses there; one = the weight of a frame) -> to add to the ground
+    computed back. First what all pixels let through as much share (letters mixed with the picture another way than by a straight line: 34, on dark ground its
+    letters came back as outlines), then a pixel's own, as far as its frames can tell it"""
+    q = np.clip((s * 20 + 0.5).astype(int), 0, 25)
+    off = np.empty_like(over)
+    for j in range(len(over)):
+        n = np.bincount(q, much[j], 26) + 200 * one
+        off[j] = np.stack([np.bincount(q, over[j, :, c], 26) / n for c in range(3)], -1)[q]
+        own = over[j] - off[j] * much[j][:, None]
+        light = own.mean(-1, keepdims=True)
+        off[j] += light / (much[j] + OWN[0] * one)[:, None] + (own - light) / (much[j] + OWN[1] * one)[:, None]
+    return np.clip(-off / np.maximum(s, 0.05)[None, :, None], -60, 60)
+
+
+def _noise(x, y, even, s, add, M):
+    """How far the frames x, y are off the model beside the letters where the ground is even, in grey levels, pixel by pixel: what the packing of the video left there"""
+    about = np.maximum(_blur(M[None].astype(np.float32), 3.0)[0][M], 1e-3)
+    half, z, got = (s > 0.5) & (s < 0.97), np.zeros(M.shape, np.float32), []
+    for i in range(len(x)):
+        z[M] = np.clip((y[i] - s[:, None] * x[i]).mean(-1) - add, -40, 40)
+        got.append((z[M] - _blur(z[None], 3.0)[0][M] / about)[half & even[i]])
+    got = np.concatenate(got)
+    return float(np.clip(np.sqrt((got ** 2).mean()), *NOISE)) if len(got) > 1000 else 3.0
+
+
+def _model(F, letters, k, more, ln=None):
+    """learn() for one guess of which pixels are the letters; ln = _line()'s answer when the caller knows it"""
     n, h, w, _ = F.shape
-    if n < LIMITS['frames']:
-        return {'why': f'only {n} frames show the line'}
-    letters = np.percentile(F.min(-1), SHARE, axis=0) > LIGHT
-    ln = _line(letters, k)
+    ln = ln or _line(letters, k)
     if not ln or ln[2] < LIMITS['min_letters'] * k * k:
         return {'why': 'no constant light letters there'}
     if (more[0] and ln[0] < EDGE * k) or (more[1] and ln[1] > h - EDGE * k):
@@ -280,18 +339,26 @@ def learn(F, k=1.0, more=(False, False)):
     free = (~M).astype(np.float32)
     x, y, wt = np.empty((n, N, 3), np.float32), np.empty((n, N, 3), np.float32), np.empty((n, N, 1), np.float32)
 
+    even = np.zeros((-(-n // 4), N), bool)
+
     def ground(i):
         G = F[i, a:b].astype(np.float32) / wide[..., None]
         B = _fill(G, free)
         x[i], y[i] = B[M], G[M]
         g = _blur(B.mean(-1)[None], 2.0)[0]
         wt[i, :, 0] = (1 / (4 + np.abs(g - _blur(g[None], 6.0)[0])) ** 2)[M]
+        if i % 4 == 0:
+            light = G.mean(-1)
+            light = _fill(np.dstack([light, light * light, light]), free)
+            even[i // 4] = (light[..., 1] - light[..., 0] ** 2)[M] < EVENLY ** 2
 
     _each(ground, range(n))
     solid = (L & ~_grow(~L, 1, 1, 1, 1))[M]
     if solid.sum() < 500 * k * k:                              # strokes a pixel or two wide are all edge: they tell nothing of the letters' opacity
         solid[:] = False
-    s, add, sure, off = np.empty(N, np.float32), np.empty(N, np.float32), np.empty(N, np.float32), np.empty((3, N, 3), np.float32)
+    s, add, sure = np.empty(N, np.float32), np.empty(N, np.float32), np.empty(N, np.float32)
+    over, much = np.empty((len(KNOTS), N, 3), np.float32), np.empty((len(KNOTS), N), np.float32)
+    white = 255 / wide[M]                                      # (a letter lies over its shadow: with the shadow taken away it is lighter than white)
 
     def fit(ix, same=None):
         X, Y = x[:, ix], y[:, ix]
@@ -308,6 +375,15 @@ def learn(F, k=1.0, more=(False, False)):
             dark = (np.abs(rest) < 14) & (keep > KEEP)       # shadow alone: black, it adds no light
             keep = np.where(dark, np.clip(my / np.maximum(mx, 1), 0, 1), keep)
             rest = np.where(dark & (my < mx), 0, my - keep * mx)
+            # letters of one colour and any opacity, their soft edge and the halo a sharpened video has round them (keep over 1) all pass through that colour on that
+            # colour: one number to find instead of two, so it holds on a ground the frames hardly showed (34: a halo taken for shadow came back dark on a wooden
+            # floor). Only a shadow does not, and where there is one the two numbers are kept. More light than the letters add there is none
+            c = white[ix]
+            q = X - c[None, :, None]
+            pure = np.clip((w * q * (Y - c[None, :, None])).sum((0, 2)) / np.maximum((w * q * q).sum((0, 2)), 1e-3), 0, HALO)
+            off_by = lambda k, r: (w * (Y - k[None, :, None] * X - r[None, :, None]) ** 2).sum((0, 2))
+            fits = (rest > c * (1 - keep)) | (off_by(pure, c * (1 - pure)) <= EVEN * off_by(keep, rest))
+            keep, rest = np.where(fits, pure, keep), np.where(fits, c * (1 - pure), rest)
             if same:
                 keep, rest = np.where(solid[ix], same[0], keep), np.where(solid[ix], same[1], rest)
             if last:
@@ -315,21 +391,22 @@ def learn(F, k=1.0, more=(False, False)):
             e = np.abs(Y - keep[None, :, None] * X - rest[None, :, None]).max(-1, keepdims=True)
             w = wt[:, ix] / (1 + (e / (np.median(e, 0, keepdims=True) * 1.5 + 2)) ** 2) ** 2
         s[ix], add[ix], sure[ix] = keep, rest, np.clip((np.clip(xy * xy / (xx * yy), 0, 1) - 0.35) / 0.3, 0, 1)
-        miss = X - np.clip((Y - rest[None, :, None]) / np.maximum(keep, 0.05)[None, :, None], 0, 255)
-        at = _knots(X.mean(-1)) * w[None, ..., 0]
-        off[:, ix] = np.clip(np.einsum('jni,nic->jic', at, miss) / (at.sum(1)[..., None] + 2 * float(wt.mean())), -60, 60)
+        at = _knots(X.mean(-1)) * wt[None, :, ix, 0]
+        miss = np.clip(Y - keep[None, :, None] * X - rest[None, :, None], -60, 60)
+        over[:, ix], much[:, ix] = np.einsum('jni,nic->jic', at, miss), at.sum(1)
 
     parts = np.array_split(np.arange(N), 16)
     _each(fit, parts)
     see, light, known = (float(np.median(v[solid])) if solid.any() else 0.0 for v in (s, add, sure))
-    glass = GLASS <= see < KEEP and known > 0.8 and light <= 255 * (1 - see) + 12
+    glass = GLASS <= see < KEEP and known > 0.8 and light <= float(np.median(white[solid])) * (1 - see) + 12
     if glass:
         _each(lambda ix: fit(ix, (see, light)), parts)
     trust = np.clip((s - KEEP) / (1 - KEEP), 0, 1) * sure
     if glass:
         trust = np.maximum(trust, np.where(solid, 1, sure) * s * s / (s * s + 0.09))
+    off = _bend(s, over, much, float(wt.mean()))
     m = {'a': a, 'b': b, 'M': M, 'S': np.ones(M.shape, np.float32), 'add': np.zeros(M.shape, np.float32), 'T': np.ones(M.shape, np.float32),
-         'off': np.zeros((3, *M.shape, 3), np.float32), 'wide': wide, 'L': L, 'glass': glass, 'n': n, 'letters': ln[2]}
+         'off': np.zeros((len(KNOTS), *M.shape, 3), np.float32), 'wide': wide, 'L': L, 'glass': glass, 'n': n, 'letters': ln[2], 'noise': _noise(x[::4], y[::4], even, s, add, M)}
     m['S'][M], m['add'][M], m['T'][M], m['off'][:, M] = s, add, trust, off
     return m
 
@@ -350,8 +427,8 @@ def heal(frame, m):
     g = _shown(f, B0, m)
     if g is not None and g < SHOWN:
         return frame, g, None
-    back = np.clip((f - m['add'][..., None]) / np.maximum(S, 0.05)[..., None], 0, 255)
-    back = np.clip(back + (_knots(S * back.mean(-1) + (1 - S) * B0.mean(-1))[..., None] * m['off']).sum(0), 0, 255)
+    back = np.clip((f - m['add'][..., None]) / np.maximum(S, 0.05)[..., None], -FREE, 255 + FREE)
+    back = back + (_knots(S * back.mean(-1) + (1 - S) * B0.mean(-1))[..., None] * m['off']).sum(0)
     B = _fill(back, np.maximum(T * np.where(M, 0.6, 1), 1e-3).astype(np.float32))
     a = np.where(M, np.clip(T * 1.6 - (0.35 if m['glass'] else 0), 0, 1), 1)[..., None]      # a pixel seen through a letter is noisy: the mean of its neighbours
     out = back * a + B * (1 - a)

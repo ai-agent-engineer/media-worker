@@ -20,7 +20,8 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
      or gaps body ({gaps: 1, source} → the video without its single black frames, engine/gaps.py, 2026-12-23)
      or sweep body ({sweep: 1, source, clean, result, erased?} → which words of the source still show, engine/sweep.py, 2026-12-23)
      or lines body ({lines: 1, source, bands} → the text lines in those rows, when and where, engine/lines.py, 2026-12-24)
-     or lift body ({lift: 1, source, bands, keep} → the video without its captions on a see-through plate, engine/lift.py, 2026-12-24)
+     or lift body ({lift: 1, source, bands, keep, print} → the video without its captions on a see-through plate and without its fine print, engine/lift.py,
+     2026-12-24)
      or level body ({level: 1, source} → the video at -14 LUFS, its picture copied, engine/level.py, 2026-12-24)
      or tiles body ({tiles: 1, source, fps, w, h, rows, sound?} → those frames of the video, very small, in one picture, engine/tiles.py, 2026-12-24)
      or grid body ({grid: 1, src, t, …} → a sheet of small grey cells, a png, engine/grid.py, 2026-12-24: all grids of a batch are
@@ -40,7 +41,8 @@ The worker answers in the same object (the other keys of the field and of the jo
                     a gaps item adds gaps: {ok, n, fps, found}; its out is a video only when something was found and mended
                     a sweep item adds sweep: {ok, n, moments, read, words}; its out is a picture only when words were found
                     a lines item adds lines: {ok, n, rate, read, lines}; its out is that JSON
-                    a lift item adds lift: {ok, pages, frames, plates, done, …} and lines as above; its out is a video only when lift.ok
+                    a lift item adds lift: {ok, pages, frames, plates, done, print?, …} and lines as above; its out is a video only when lift.ok or
+                    lift.print.lines has some
                     a level item adds level: {ok, changed, from, to, peak, gain}; its out is a video only when changed is true
                     a tiles item adds tiles: {ok, n, rows, sound?}, a cut item cut: {ok, frames, joins, worst, level?}, a join item join: {ok, frames,
                     parts, worst, level?}, a film item film: {ok, frames, worst, parts, secs, like?}: ok false → its out is that JSON
@@ -310,7 +312,8 @@ def run_batch(job, rec, a, W, res):
             t2 = time.time()
             r = waits[n].result()
             path, mime = r['path'], r['mime']
-            say(f'lift {"ok" if r["lift"]["ok"] else "left alone"}, {len(r["lift"].get("done") or [])} captions off, waited {time.time() - t2:.0f} s')
+            say(f'lift {"ok" if r["lift"]["ok"] else "left alone"}, {len(r["lift"].get("done") or [])} captions and '
+                f'{len(r["lift"].get("print", {}).get("lines") or [])} lines of fine print off, waited {time.time() - t2:.0f} s')
         elif kind == 'cut':
             t2 = time.time()
             r = cut.render_safe(body, files, os.path.join(W, f'item{n}'))

@@ -20,7 +20,7 @@ LINE = (500, 511)                        # the rows the drawn letters stand on
 def ground(n, kind):
     y, x = np.mgrid[0:H, 0:W].astype(np.float32)
     if kind == 'white':
-        g = np.full((H, W), 236.0)
+        g = np.full((H, W), 252.0)       # as light as the letters
     else:                                # cards of other tones that pass behind the line, a scene change each 0.5 s
         step = n // 15
         g = 60 + 150 * (((x + 25 * step + n) // 60 + step) % 2) + 20 * np.sin(y / 30 + step)
