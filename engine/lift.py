@@ -40,6 +40,7 @@ import collections, concurrent.futures, json, math, mmap, multiprocessing, os, s
 
 import numpy as np
 
+import bare
 import lines as reading
 import scroll
 from stills import ENV, Refused, probe, sniff
@@ -69,12 +70,22 @@ EDGE, STILL = 50, 12        # grey levels: how sharp small print stands out, and
 PRINT, THIN, PRINTS = 24, 80, (24, 4, 0.7)      # small print a plate reaches: the same letters (grey levels), that much brighter than what is round them, on frames of another picture: of the nearest so many, at least so many that show the place, on this share
 WHOLE = 0.3                 # … and at least this share of each letter
 DENSE = 0.5                 # letters that hide more of their plates than this (the middle caption's share): too little is seen between them to find what is under them
+LIKE, AGREES = 0.4, (5.0, 16.0)    # … how well counts by how much the picture round it differs in itself: that share of its spread, within these grey levels
 WINDOW, AGREE, NEAR = 31, 9.0, 35   # the pixels round a letter that must agree with the other frame, how well (grey levels), and how far (at half the size) the brightest and the darkest are looked for
 LEAF, LEAVES, SHOWN, ROUNDS = 5.0, 4, 0.985, 3   # a page that is scrolled: seconds back and forth in which its frames are looked at, how many of them a frame
                                     # may use at a time, the share of the letters with which it is content, how often it looks again for what is left
 CRUMB, TINT, TINY = 12, 8, 15       # a filled pixel's grey levels off a thin line of its neighbours, its colour's off a wide one, and how wide (at half the size)
 STEPS, SOME, WELL = (4, 8, 12, 18, 26), 0.02, 4     # frames back and forth in which a hand that moves shows what it hid; from which share of the letters on they are asked; and how well (grey levels) nine tenths of the pixels must agree to ask no more
 BACK, STATES, RANKS = 2.5, 4, 3     # seconds and captions back and forth in which the letters' pixels are looked for, and how many frames a pixel may try
+LONG, MORE = (8, 10), 12        # the same seconds and captions when those do not show enough, and at most so many frames of them
+EVEN = 2.0, 8.0             # the spread, in grey levels, of a picture in which nobody sees that a piece is painted, and of one in which everybody does
+GUESS, RESTLESS = 0.28, 20.0    # a bare caption stays when so much of it would be painted; so many grey levels from frame to frame count as all of it
+SAMELIGHT = 6.0             # grey levels between two of them where no letter stands: more is another light
+CALM = 3                    # frames back and forth of which the middle one stays
+SEAM = 8.0                  # grey levels a frame that shows nothing else is behind one that shows all
+STANDS = 0.4                # of what two frames show round a caption agrees as it stands: the picture has not moved
+TINTED = 1.5                # grey levels: less than this is no other light
+PIECE, ENOUGH, BETTER = 6, 0.95, 0.03     # a caption's frames are taken together while the frames beside show this share of its letters on all of them; halves shorter than PIECE / 2 are not made, nor such that show no more than BETTER more
 CUT = 18                    # grey levels between two small frames: another shot
 CRF, LONGEST, SECONDS = 14, 150, 420
 LEAVE = 45, 0.03              # seconds the fine print takes at most, and more per frame: with less left of SECONDS it stays, so that the captions are not lost with it
@@ -708,7 +719,7 @@ class Fill:
         self.page = scroll.Page(self.grey, self.bare, self.used, ex.map)
         self.shot = np.cumsum([0] + [int((np.abs(b - a).mean() > CUT and not self.page.moved[n + 1]) or p != q)      # (a quick scroll changes as much as a cut)
                                      for n, (a, b, p, q) in enumerate(zip(small, small[1:], stay, stay[1:]))])
-        self.far = {}
+        self.far, self.last = {}, {}
         self.edges = [None] * len(F)
         self.to = {1: [None] * len(F), -1: [None] * len(F)}      # the picture's way to the next and to the last frame, at a quarter of the size
         list(ex.map(self._way, range(len(F) - 1)))
@@ -785,14 +796,26 @@ class Fill:
                 out[n] = np.full(((w[3] - w[2]) // 4, (w[1] - w[0]) // 4, 2), (0, d), np.float32)
         return out
 
+    def standing(self, run, g, w):
+        """The same as ways() for a picture that stands, letter for letter: followed from frame to frame it goes along with a card that opens over it, and a thin
+        line that is hidden on one of the two frames pulls what is round it along. {} where it does not stand"""
+        at, thin = (run[0] + run[-1]) // 2, (slice(w[2] // 2, w[3] // 2, 3), slice(w[0] // 2, w[1] // 2, 3))
+        if g in run or self.page.apart(at, g):
+            return {}
+        sees = self.bare(at)[thin] & self.bare(g)[thin]
+        if (np.abs(self.grey[at][thin].astype(np.int16) - self.grey[g][thin]) < AGREE)[sees].sum() < STANDS * max(1, sees.sum()):
+            return {}
+        none = np.zeros(((w[3] - w[2]) // 4, (w[1] - w[0]) // 4, 2), np.float32)
+        return {n: none for n in run}
+
     def fits(self, n, g, D, w, dis):
         """Frame g on frame n in the window, at half the size -> (the way there, which pixels g knows, how far it is off round each pixel, by how much)"""
         cv2 = self.cv2
         hh, ww = (w[3] - w[2]) // 2, (w[1] - w[0]) // 2
         cut = slice(w[2] // 2, w[3] // 2), slice(w[0] // 2, w[1] // 2)
-        D = cv2.resize(D, (ww, hh), interpolation=cv2.INTER_LINEAR) / 2
+        stands, D = not D.any(), cv2.resize(D, (ww, hh), interpolation=cv2.INTER_LINEAR) / 2
         here = np.ascontiguousarray(self.grey[n][cut])
-        if n != g and self.far.get((n, g)) is None:     # the way was added up frame by frame: made exact between the two frames themselves
+        if not stands and self.far.get((n, g)) is None:     # the way was added up frame by frame: made exact between the two frames themselves
             D = dis.calc(here, np.ascontiguousarray(self.grey[g][cut]), D)
         dx, dy = cv2.split(D)
         mx, my = dx + np.arange(ww, dtype=np.float32) + w[0] // 2, dy + np.arange(hh, dtype=np.float32)[:, None] + w[2] // 2
@@ -817,7 +840,19 @@ class Fill:
             e_ = cv2.blur(np.abs(dif - l_ * both), (z, z)) / of + 0.3 * np.abs(l_)
             new = (err == 99) & (many > 0.12)
             lean, err = np.where(new, l_, lean), np.where(new, e_, err)
-        return D, known, err, lean
+        return D, known, err * self.strict(n, w), lean
+
+    def strict(self, n, w):
+        """What an error counts for round each pixel of frame n, inside the window at half the size: on dark cloth nine grey levels are another fold, on the
+        black and white of an app's screen they are half a pixel"""
+        if self.last.get('at') != (n, *w):
+            cv2, z = self.cv2, int(2 * WINDOW * self.k / 2) | 1
+            sees = (self.unknown(n, w, True) == 0).astype(np.float32)
+            Y = self.grey[n][w[2] // 2:w[3] // 2, w[0] // 2:w[1] // 2].astype(np.float32) * sees
+            of = np.maximum(cv2.blur(sees, (z, z)), 1e-3)
+            spread = np.sqrt(np.maximum(cv2.blur(Y * Y, (z, z)) / of - (cv2.blur(Y, (z, z)) / of) ** 2, 0))
+            self.last = {'at': (n, *w), 'by': AGREE / np.clip(LIKE * spread, *AGREES), 'tells': np.clip((spread - EVEN[0]) / (EVEN[1] - EVEN[0]), 0, 1)}
+        return self.last['by']
 
     def picture(self, g, D, w, box):
         """[Y, U, V] of frame g as it lies on the box [x0, x1, y0, y1] of the window (even numbers), and which pixels it knows; D = the way at half the size"""
@@ -833,14 +868,19 @@ class Fill:
                 known = cv2.remap(self.unknown(g, (0, self.W, 0, self.H)), mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=1) == 0
         return out, known
 
-    def near(self, a, b):
+    def tint(self, U, V, im, both):
+        """How far this frame's colours are from another one's picture, the middle over the place (a flash, a filter that sets in) -> [U, V]"""
+        off = [np.median(P[both] - Q[both].astype(np.float32)) if both.sum() > 200 else 0.0 for P, Q in ((U, im[1]), (V, im[2]))]
+        return [float(v) if abs(v) > TINTED else 0.0 for v in off]
+
+    def near(self, a, b, back=BACK, states=STATES):
         """The frames of the shot that may show what the letters hide on the frames a..b of a caption: the captions before and after it (or none), and
         its own frames, where the picture has moved on under the letters"""
-        out, most = [a, (a + b) // 2, b] if b - a >= 12 else [], int(BACK * self.fps)
+        out, most = [a, (a + b) // 2, b] if b - a >= 12 else [], int(back * self.fps)
         for way, at in ((-1, a), (1, b)):
             n, got = at + way, 0
-            free = lambda n: 0 <= n < len(self.F) and self.shot[n] == self.shot[at] and abs(n - at) <= most
-            while free(n) and got < STATES:
+            free = lambda n: 0 <= n < len(self.F) and self.used[n] and self.shot[n] == self.shot[at] and abs(n - at) <= most
+            while free(n) and got < states:
                 e = n
                 while free(e + way) and self.own[e + way] == self.own[n]:
                     e += way
@@ -849,7 +889,8 @@ class Fill:
         return out
 
     def caption(self, p):
-        """Fill the letters and the rim of one caption on all its frames -> the share of their pixels other frames had"""
+        """Fill the letters and the rim of one caption on all its frames -> (the share of their pixels other frames had, on each frame the share of the letters that
+        is painted, less where the picture round them is even)"""
         cv2 = self.cv2
         a, b, c, d = p.bx
         f = int(FLOW * self.k)
@@ -858,34 +899,72 @@ class Fill:
         l, r, t, u = box
         put = lambda m: m[w[2] + t - c:w[2] + u - c, w[0] + l - a:w[0] + r - a] > 0
         M, ink = put(p.lost), put(p.mask)
-        two = lambda z: z.reshape(z.shape[0] // 2, 2, -1, 2).any((1, 3))
-        Mh, inkh, cut = two(M), two(ink), (slice(t // 2, u // 2), slice(l // 2, r // 2))
+        cut = slice(t // 2, u // 2), slice(l // 2, r // 2)
+        Mh = p.lost_h[(w[2] + t - c) // 2:(w[2] + u - c) // 2, (w[0] + l - a) // 2:(w[0] + r - a) // 2] > 0
+        inkh = ink.reshape(ink.shape[0] // 2, 2, -1, 2).any((1, 3)) if p.mask is not p.lost else Mh
         big = lambda z: cv2.resize(z, (M.shape[1], M.shape[0]), interpolation=cv2.INTER_LINEAR)
         dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
         ring = np.ones((int(NEAR * self.k) | 1,) * 2, np.uint8)
-        had, every = 0, 0
-        for run in self.runs(p.on):
-            cand = self.near(run[0], run[-1])
-            ways = [self.ways(run, g, w) for g in cand]
-            off = np.full((len(cand) + 1,) + Mh.shape, 99, np.float32)
+        had, every, guess = 0, 0, []
+
+        def ranked(run, cand, ways, looks=None, seen=None):
+            """The frames that show each pixel best, on these frames of the caption together -> [(the frames, the best ones by pixel, are they good,
+            which of them show the whole place just as it is)]. What no one
+            frame shows on all of them (a hand goes by, a card of the app opens) is asked again for each half. looks = the frames of the run that are looked at,
+            seen = what is known of them already"""
+            if looks is None:
+                parts = 1 if len(run) < PIECE else 2 if len(run) < 2 * PIECE else 4 if len(run) < 4 * PIECE else 8
+                looks, seen = [run[(2 * i + 1) * len(run) // (2 * parts)] for i in range(parts)], {}
+            off, seam = np.full((len(cand) + 1,) + Mh.shape, 99, np.float32), np.full((len(cand) + 1, 1, 1), SEAM, np.float32)
             for i, g in enumerate(cand):
-                look = [n for n in run[len(run) // 6::max(1, len(run) // 3)][:3] if n in ways[i]]
-                if look:
-                    e = 0.02 * max(0, run[0] - g, g - run[-1])
-                    for n in look:
+                errs = []
+                for n in (looks if len(looks) < 3 else [looks[len(looks) // 8], looks[len(looks) // 2], looks[-1 - len(looks) // 8]]):
+                    if n in ways[i] and (i, n) not in seen:
                         _, known, err, _ = self.fits(n, g, ways[i][n], w, dis)
-                        e = e + np.where(known, err, 99)[cut] / len(look)
-                    off[i] = np.where(e < 90, cv2.blur(np.minimum(e, 40), (5, 5)), 99)
-            best = np.argsort(off, 0)[:RANKS]
-            good = np.take_along_axis(off, best, 0) < AGREE
+                        seen[i, n] = np.where(known, err, 99)[cut]
+                    if n in ways[i]:
+                        errs.append(seen[i, n])
+                if errs:
+                    e = sum(errs) / len(errs) + 0.02 * max(0, run[0] - g, g - run[-1])
+                    # (of two frames that fit here the one that fits everywhere: on white paper each page fits, only one has the word that is hidden; and fewer seams)
+                    off[i], seam[i] = np.where(e < 90, cv2.blur(np.minimum(e, 40), (5, 5)), 99), SEAM * (1 - ((e < AGREE) & Mh).sum() / max(1, Mh.sum()))
+            best = np.argsort(off + seam, 0)[:RANKS]
+            good = np.take_along_axis(off, best, 0) < AGREE + 1
+            shown = (good[0] & Mh).sum() / max(1, Mh.sum())
+            if shown < ENOUGH and len(looks) > 1:
+                m = len(looks) // 2
+                at = (looks[m - 1] + looks[m] + 1) // 2
+                half = [ranked([n for n in run if (n < at) == first], cand, ways, looks[:m] if first else looks[m:], seen) for first in (True, False)]
+                if sum((g[0] & Mh).sum() * len(z) for h in half for z, _, g, _ in h) > (shown + BETTER) * Mh.sum() * len(run):
+                    return half[0] + half[1]
+            return [(run, best, good, {i for i, z in enumerate(ways) if seam[i] <= SEAM * (1 - ENOUGH) and not any(D.any() for D in z.values())})]
+
+        def both_ways(run, cand):
+            ways = [self.ways(run, g, w) for g in cand]
+            stand = [(g, z) for g, z in ((g, self.standing(run, g, w)) for g in cand) if z]
+            return cand + [g for g, _ in stand], ways + [z for _, z in stand]
+        pieces = []
+        for run in self.runs(p.on):
+            cand, ways = both_ways(run, self.near(run[0], run[-1]))
+            got = ranked(run, cand, ways)
+            if sum((g[0] & Mh).sum() * len(z) for z, _, g, _ in got) < ENOUGH * Mh.sum() * len(run):
+                # further away in the shot: a screen that stands still has the same picture under the caption before the last one
+                more = [g for g in self.near(run[0], run[-1], *LONG) if g not in cand]
+                more = more[::len(more) // MORE + 1]
+                if more:
+                    more, far = both_ways(run, more)
+                    cand, ways = cand + more, ways + far
+                    got = ranked(run, cand, ways)
+            pieces += [(cand, ways, *z) for z in got]
+        for cand, ways, run, best, good, same in pieces:
             had, every = had + int((good[0] & Mh).sum()) * len(run), every + int(Mh.sum()) * len(run)
             use = [[i for i in range(len(cand)) if ((r == i) & g & Mh).sum() > max(10, 0.01 * Mh.sum())] for r, g in zip(best, good)]
             for n in run:
                 at = [P[(w[2] + t) // s:(w[2] + u) // s, (w[0] + l) // s:(w[0] + r) // s] for P, s in zip(self.F[n], (1, 2, 2))]
                 Y, U, V = (P.astype(np.float32) for P in at)
-                left, lh, got, was = M.copy(), Mh.copy(), {}, np.full(M.shape, np.nan, np.float32)
+                left, lh, got, was, whole = M.copy(), Mh.copy(), {}, np.full(M.shape, np.nan, np.float32), np.zeros(M.shape, bool)
                 # nothing darker or brighter than what is seen round the letter, it is a scrap of a hand that has moved on; unless a second frame shows
-                # the same there (a word of the app under the caption)
+                # the same there, or the one that shows it is this very picture (a word of the app under the caption)
                 see = self.unknown(n, w, True) > 0
                 here = self.grey[n][w[2] // 2:w[3] // 2, w[0] // 2:w[1] // 2]
                 low, high = (big(f(np.where(see, z, here).astype(np.uint8), ring)[cut].astype(np.float32)) for f, z in ((cv2.erode, 255), (cv2.dilate, 0)))
@@ -896,29 +975,36 @@ class Fill:
                             continue
                         if i not in got:
                             D, sees, err, lean = self.fits(n, cand[i], ways[i][n], w, dis)
-                            got[i] = self.picture(cand[i], D, w, box) + (np.where(sees, err, 99)[cut], lean[cut])
-                        im, known, err, lean = got[i]
+                            im, known = self.picture(cand[i], D, w, box)
+                            got[i] = im, known, np.where(sees, err, 99)[cut], lean[cut], self.tint(at[1], at[2], im, known[::2, ::2] & ~Mh)
+                        im, known, err, lean, tint = got[i]
                         zh &= (err < 1.6 * AGREE) & known[::2, ::2]
                         y = im[0] + big(lean)
                         z = np.repeat(np.repeat(zh, 2, 0), 2, 1) & left & known
-                        odd = z & (low <= high) & ((y <= low - AGREE) | (y >= high + AGREE))
+                        odd = z & (i not in same) & (low <= high) & ((y <= low - AGREE) | (y >= high + AGREE))
                         z &= ~odd | (np.abs(y - was) < AGREE)
                         was[odd] = y[odd]
                         zh &= z[::2, ::2]
-                        Y[z], U[zh], V[zh] = y[z], im[1][zh], im[2][zh]
+                        Y[z], U[zh], V[zh] = y[z], (im[1] + tint[0])[zh], (im[2] + tint[1])[zh]
                         left &= ~z
                         lh &= ~zh
+                        if i in same:
+                            whole |= z
                 if self.page.turns(n) and (left & ink).any():
                     self.turned(n, w, box, (Y, U, V), left, lh)
                 left, lh = left & ink, lh & inkh                # (a rim nobody knows stays bridged)
                 if left.sum() > SOME * ink.sum():
                     self.beside(n, (w[0] + l, w[2] + t), (Y, U, V), left, lh, dis)
+                self.strict(n, w)
+                guess.append(round(float((lh * self.last['tells'][cut]).sum() / max(1, inkh.sum())), 2))
                 for P, q in ((Y, left), (U, lh), (V, lh)):
                     if q.any():
                         P[q] = self.paint(P, q)[q]
                 Y, U, V = (np.clip(np.rint(z), 0, 255).astype(np.uint8) for z in (Y, U, V))
                 if not self.page.turns(n):
-                    # crumbs: a line of pixels between two pieces, a scrap of a hand on a coat (its colour is nowhere round it); on a page they are its small words
+                    # crumbs: a line of pixels between two pieces, a scrap of a hand on a coat (its colour is nowhere round it); on a page, and in what one
+                    # frame shows just as it is, they are its small words
+                    made = Y, U, V
                     calm = [cv2.medianBlur(z, TINY) for z in (U, V)]
                     odd = cv2.dilate((np.maximum(*(cv2.absdiff(z, c) for z, c in zip((U, V), calm))) > TINT).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
                     wide = np.repeat(np.repeat(odd, 2, 0), 2, 1)
@@ -926,9 +1012,69 @@ class Fill:
                         Y = np.where(wide, cv2.medianBlur(Y, 2 * TINY - 1), Y)
                     line = cv2.medianBlur(Y, 5)
                     Y, U, V = np.where(cv2.absdiff(Y, line) > CRUMB, line, Y), np.where(odd, calm[0], U), np.where(odd, calm[1], V)
+                    Y, U, V = (np.where(m, z, q) for m, z, q in zip((whole, whole[::2, ::2], whole[::2, ::2]), made, (Y, U, V)))
                 for P, z, q in zip(at, (Y, U, V), (M, Mh, Mh)):         # (nobody else reads these pixels: known = where no letter stood)
                     P[q] = z[q]
-        return had / max(1, every)
+        self.steady(p, w, box, M, Mh)
+        return had / max(1, every), guess, self.calm(p, w)
+
+    def steady(self, p, w, box, M, Mh):
+        """Each frame was filled by itself: what differs from the frames before and after it, followed as the picture moves, flickers. The middle one of them stays"""
+        cv2, (l, r, t, u) = self.cv2, box
+        size = lambda s: (slice((w[2] + t) // s, (w[2] + u) // s), slice((w[0] + l) // s, (w[0] + r) // s))
+        old = {n: [P[size(s)].copy() for P, s in zip(self.F[n], (1, 2, 2))] for n in p.on}
+        seen = ~M
+        grid = [np.stack(np.meshgrid(np.arange((r - l) // s, dtype=np.float32), np.arange((u - t) // s, dtype=np.float32)), -1) for s in (1, 2)]
+        for n in p.on:
+            if self.page.turns(n):
+                continue
+            got = [[P] for P in old[n]]
+            for way in (1, -1):
+                D, m = np.zeros((self.H // 4, self.W // 4, 2), np.float32), n
+                for _ in range(CALM):
+                    f = self.to[way][m]
+                    m += way
+                    if f is None or m not in old:
+                        break
+                    at = self.grid + D / 4
+                    D = D + cv2.remap(f, at[..., 0], at[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32) / 32
+                    d = cv2.resize(D[w[2] // 4:w[3] // 4, w[0] // 4:w[1] // 4], (w[1] - w[0], w[3] - w[2]), interpolation=cv2.INTER_LINEAR)[t:u, l:r]
+                    new = []
+                    for P, s in zip(old[m], (1, 2, 2)):
+                        to = (d if s == 1 else d[::2, ::2] / 2) + grid[s - 1]
+                        new.append(cv2.remap(P, to[..., 0], to[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE))
+                    # in a flash, or while one shot fades into the next, a frame earlier has another light: what was never hidden there tells
+                    if not seen.any() or cv2.absdiff(new[0], old[n][0])[seen].mean() > SAMELIGHT:
+                        break
+                    for z, q in zip(got, new):
+                        z.append(q)
+            if len(got[0]) >= 3:
+                for P, z, q, s in zip(self.F[n], got, (M, Mh, Mh), (1, 2, 2)):
+                    P[size(s)][q] = np.median(np.stack([v[q] for v in z]), 0).astype(np.uint8)
+
+    def calm(self, p, w):
+        """How still what was put under the letters stays as the picture moves on -> [(grey levels from a frame to the next there, the same round the letters), ...]"""
+        cv2, out = self.cv2, []
+        cut, x0, y0 = (slice(w[2] // 2, w[3] // 2), slice(w[0] // 2, w[1] // 2)), w[0] // 2, w[2] // 2
+        half = lambda n: cv2.resize(self.F[n][0][w[2]:w[3], w[0]:w[1]], ((w[1] - w[0]) // 2, (w[3] - w[2]) // 2), interpolation=cv2.INTER_AREA)
+        grid = np.stack(np.meshgrid(np.arange((w[1] - w[0]) // 2, dtype=np.float32), np.arange((w[3] - w[2]) // 2, dtype=np.float32)), -1)
+        last, at = None, None
+        for n in p.on:
+            if at == n - 1 and self.to[-1][n] is not None:
+                D = self.to[-1][n][w[2] // 4:w[3] // 4, w[0] // 4:w[1] // 4].astype(np.float32) / 64
+                D = cv2.resize(D, grid.shape[1::-1], interpolation=cv2.INTER_LINEAR) + grid
+                now = half(n)
+                was = cv2.remap(last, D[..., 0], D[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                e = cv2.absdiff(now, was)
+                lost = self.unknown(n, w, True) > 0
+                there = np.zeros(lost.shape, bool)
+                there[p.bx[2] // 2 - y0:p.bx[3] // 2 - y0, p.bx[0] // 2 - x0:p.bx[1] // 2 - x0] = True
+                out.append((float(e[lost & there].mean()), float(e[~lost].mean())))
+                last = now
+            else:
+                last = half(n)
+            at = n
+        return out
 
     def beside(self, n, at, P, left, lh, dis):
         """What moves by itself, a hand under the letters: a few frames on it has come out from under them, and the way there is short. Puts into P (the
@@ -989,7 +1135,9 @@ class Fill:
             e = np.where(sees, err, 99)[cut] + 0.05 * abs(g - n)
             z = (e < best) & known[::2, ::2] & known[1::2, 1::2]
             best[z] = e[z]
-            im[0] = im[0] + cv2.resize(lean[cut], (r - l, u - t), interpolation=cv2.INTER_LINEAR)
+            half = slice(t // 2, u // 2), slice(l // 2, r // 2)
+            tint = self.tint(P[1][half], P[2][half], im, known[::2, ::2] & ~lh[half])
+            im[0], im[1], im[2] = im[0] + cv2.resize(lean[cut], (r - l, u - t), interpolation=cv2.INTER_LINEAR), im[1] + tint[0], im[2] + tint[1]
             for q, v, m in zip(got, im, (np.repeat(np.repeat(z, 2, 0), 2, 1), z, z)):
                 q[m] = v[m]
             if (best[want] < WELL).mean() > 0.9:
@@ -1184,14 +1332,17 @@ def outline(plates, F, k, cv2):
     return max((n for n in range(1, far - 3) if len(seen[n]) > 300 and abs(np.median(seen[n]) - 1) > SHADE), default=0)
 
 
-def write(path, fmt, V, F, top, out, prints=(), threads=4):
-    """The video again with the rows of F in their place and then without the lines of fine print and the titles. -> frames written"""
+def write(path, fmt, V, F, top, out, prints=(), threads=4, back=None):
+    """The video again with the rows of F in their place, but for the boxes of back {frame: [box, ...]}, and then without the lines of fine print and the titles.
+    -> frames written"""
     w, h, rows, n = V['w'], V['h'], F[0][0].shape[0] if F else 0, 0
 
     def done(n, b):
         P = planes(b, w, h)
         if n < len(F):
             for p, z, k in zip(P, F[n], (1, 2, 2)):
+                for a, b_, c, d in (back or {}).get(n, ()):
+                    z[c // k:d // k, a // k:b_ // k] = p[top // k + c // k:top // k + d // k, a // k:b_ // k]
                 p[top // k:(top + rows) // k] = z
         for line in prints:
             line.off(n, P, V)
@@ -1224,7 +1375,7 @@ def lift(path, fmt, lines, out, threads=4, keep=(), ask=(), until=math.inf, titl
     until = when all must be done"""
     t0, V = time.time(), info(path, fmt)
     got, F, top = off(path, fmt, V, lines, threads, keep)
-    prints, told = [], {}
+    prints, told, back = [], {}, got.pop('back', None)
     if ask:
         prints, told = _prints(path, fmt, V, ask, F, top, threads, until)
         got.setdefault('took', {})['print'] = round(time.time() - t0 - got['seconds'], 1)
@@ -1234,7 +1385,7 @@ def lift(path, fmt, lines, out, threads=4, keep=(), ask=(), until=math.inf, titl
         got.setdefault('took', {})['title'] = round(time.time() - t, 1)
     t = time.time()
     if got['ok'] or prints:
-        n = write(path, fmt, V, F, top, out, prints, threads)
+        n = write(path, fmt, V, F, top, out, prints, threads, back)
         if F and n != len(F):
             raise RuntimeError('not as many frames as were read')
         got.setdefault('took', {})['write'] = round(time.time() - t, 1)
@@ -1310,7 +1461,21 @@ def off(path, fmt, V, lines, threads, keep):
     plates, kinds, opaque = find(F, V, caps, top)
     mark('find')
     if not plates:
-        return no('no see-through plate', opaque=sum('unread' not in c for c, _ in opaque))
+        with concurrent.futures.ThreadPoolExecutor(threads) as ex:
+            pages, stays, seen = bare.find(F, V, lines, top, k, cv2, ex)
+        mark('bare')
+        why = {'opaque': sum('unread' not in c for c, _ in opaque), 'bare': seen}
+        if not pages:
+            return no('no see-through plate', **why)
+        stay = kept(F, V, keep)
+        pages = [p for p in pages if p.keep_off(stay)]
+        if not pages:
+            return no('such captions stand on kept shots only', **why)
+        on = [{} for _ in F]
+        for p in pages:
+            for n in p.on:
+                on[n][p] = 1.0
+        return filled(F, V, pages, on, stays, stay, k, cv2, threads, mark, t0, at, {'pages': len(caps), 'plates': [], 'unclear': seen['odd'], 'dense': 0, **why}, top)
     clear, solid = [], []
     for p in plates:
         mid = [min(len(F) - 1, int(round((p.a + (p.b - p.a) * q) * V['fps']))) for q in LOOKS]
@@ -1331,7 +1496,7 @@ def off(path, fmt, V, lines, threads, keep):
     round_ = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(r) + 1,) * 2)
     around = {j: outline([(p, full[p][len(full[p]) // 2]) for p in plates if p.kind == j and full[p]], F, k, cv2) for j in {p.kind for p in plates}}
     small = Print(F, on, shut, V['fps'], k, cv2)
-    stay = np.array([any(a <= n / V['fps'] < b for a, b in keep) for n in range(len(F))])
+    stay = kept(F, V, keep)
     if stay.any():
         on = [{} if s else h for s, h in zip(stay, on)]
         for p in plates:
@@ -1363,6 +1528,23 @@ def off(path, fmt, V, lines, threads, keep):
         on = [{p: m for p, m in h.items() if p not in dense} for h in on]
         shut += [(p.a, p.b, p.rc) for p in dense]
     mark('stand')
+    return filled(F, V, plates, on, shut, stay, k, cv2, threads, mark, t0, at, {
+        'pages': len(caps), 'plates': [{'through': round(s, 3), 'pages': sum(p.kind == j for p in plates)} for j, (s, _) in enumerate(kinds)], 'opaque': opaque, 'unclear': unclear, 'dense': len(dense)}, top)
+
+
+def kept(F, V, keep):
+    """Which frames stay as they are"""
+    return np.array([any(a <= n / V['fps'] < b for a, b in keep) for n in range(len(F))])
+
+
+def guessed(shares, calm):
+    """How badly the place of a caption's letters is known: the share of them that is painted, by frame, and how much more it moves than what is round it"""
+    more = np.median([into - round_ for into, round_ in calm]) if calm else 0       # (a card that pops up moves once)
+    return float(np.mean(shares)) + max(0.0, float(more)) / RESTLESS
+
+
+def filled(F, V, plates, on, shut, stay, k, cv2, threads, mark, t0, at, told, top):
+    """These captions off their frames: what they let through by its sum, the rest from the frames beside -> what off() answers"""
     with concurrent.futures.ThreadPoolExecutor(threads) as ex:
         list(ex.map(lambda n: [p.take(F[n], m, V, cv2) for p, m in on[n].items()], range(len(F))))
         mark('take')
@@ -1372,14 +1554,24 @@ def off(path, fmt, V, lines, threads, keep):
     JOB[:] = [fill, plates]
     with concurrent.futures.ProcessPoolExecutor(threads, multiprocessing.get_context('fork')) as ex:
         long_first = sorted(range(len(plates)), key=lambda i: -len(plates[i].on) * plates[i].cov.size)
-        near = [s for _, s in sorted(zip(long_first, ex.map(_filled, long_first)))]
+        near, guess, calm = zip(*(s for _, s in sorted(zip(long_first, ex.map(_filled, long_first)))))
     mark('fill')
+    bad, back = [p.kind == 'bare' and guessed(*z) > GUESS for p, *z in zip(plates, guess, calm)], {}
+    for p, b in zip(plates, bad):           # these letters stay where they are: nobody has seen what is under them
+        for n in p.on if b else ():
+            back.setdefault(n, []).append(p.bx)
+    near = [s for s, b in zip(near, bad) if not b]
+    plates = [p for p, b in zip(plates, bad) if not b]
+    if any(bad):
+        told = {**told, 'unknown': sum(bad)}
+        on = [{p: m for p, m in h.items() if p in plates} for h in on]
+        if not plates:
+            return {'ok': False, 'why': 'nobody has seen what is under the letters', **told, 'seconds': round(time.time() - t0, 1)}, [], 0
     X, Y = 1000 / V['w'], 1000 / V['h']
-    kept = np.cumsum(stay)      # a caption with a kept shot in the middle is told in two parts
+    held = np.cumsum(stay)      # a caption with a kept shot in the middle is told in two parts
     done = [[round(r[0] / V['fps'], 2), round((r[-1] + 1) / V['fps'], 2), *(round(v, 1) for v in (p.rc[0] * X, p.rc[1] * X, (p.rc[2] + top) * Y, (p.rc[3] + top) * Y)),
-             len(r), r[-1] + 1 - r[0] - len(r), round(s, 2)] for p, s in zip(plates, near) for r in ([n for n in p.on if kept[n] == j] for j in sorted({kept[n] for n in p.on}))]
-    return {'ok': True, 'pages': len(caps), 'frames': sum(1 for h in on if h), 'plates': [{'through': round(s, 3), 'pages': sum(p.kind == j for p in plates)} for j, (s, _) in enumerate(kinds)],
-            'done': done, 'opaque': opaque, 'unclear': unclear, 'dense': len(dense), 'seconds': round(time.time() - t0, 1), 'took': at}, F, top
+             len(r), r[-1] + 1 - r[0] - len(r), round(s, 2)] for p, s in zip(plates, near) for r in ([n for n in p.on if held[n] == j] for j in sorted({held[n] for n in p.on}))]
+    return {'ok': True, **told, 'back': back, 'frames': sum(1 for h in on if h), 'done': done, 'seconds': round(time.time() - t0, 1), 'took': at}, F, top
 
 
 # ── the worker's side ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
