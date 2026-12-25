@@ -1,0 +1,147 @@
+"""engine/bare.py through lift.lift() on drawn videos (no media files, no network): white letters with a black line round them, over the picture itself."""
+import os, subprocess, sys, tempfile, unittest
+from unittest import mock
+
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'engine'))
+sys.path.insert(0, HERE)
+import bare, lift  # noqa: E402
+from test_lift import GROUND, H, W, Y0, Y1, grey, letters, words  # noqa: E402
+
+LINE = 7                                    # pixels the black line reaches from the letters
+ROWS = Y0 - 120, Y1 + 120                   # the part of the frame that is compared
+#         first frame, frame after the last, words
+MOVES = [(4, 30, 'every morning'), (30, 60, 'and now'), (66, 78, 'so easy'), (86, 104, 'I love it'), (112, 120, 'never seen')]
+STANDS = [(4, 26, 'every morning'), (26, 48, 'and now'), (54, 80, 'I love it')]
+
+
+def street(n):
+    """A street the camera goes along, a light screen that stands, a street again; and a picture of eight frames"""
+    if n < 60:
+        return GROUND[n:n + H, 5 * n:5 * n + W].copy()
+    if n < 86:
+        return (GROUND[:H, :W] // 24 + 240).astype(np.uint8)
+    return GROUND[60 - n % 4:, 400 - 5 * (n - 86):][:H, :W][::-1].copy() if n < 112 else GROUND[50:50 + H, 300:300 + W][:, ::-1].copy()
+
+
+def app(n):
+    """A screen of cards that stands still, and a card that comes in from below over a part of it and stays"""
+    f = GROUND[:H, :W].copy()
+    for y in range(40, H - 200, 230):
+        for x in range(30, W - 200, 205):
+            f[y:y + 200, x:x + 180] = 248
+            cv2.circle(f, (x + 90, y + 95), 50, tuple(int(v) for v in GROUND[y, x]), -1, cv2.LINE_AA)
+            cv2.rectangle(f, (x + 20, y + 150), (x + 160, y + 185), (40, 30, int(x * y) % 200), -1)
+    if n >= 58:
+        f[max(1000, 1500 - 60 * (n - 58)):1700, 560:900] = (200, 180, 240)
+    return f
+
+
+def paper(n):
+    """Two white pages of a quiz, one after the other: the caption stands half over the answer of the second"""
+    f = np.full((H, W, 3), 252, np.uint8)
+    cv2.rectangle(f, (60, Y0 - 70), (W - 60, Y1 + 40), (215, 215, 215), 4)
+    cv2.putText(f, 'US 7' if n < 30 else 'Fine, but I want more comfort', (100, Y0 - 90 if n < 30 else Y0 + 20), cv2.FONT_HERSHEY_SIMPLEX, 1.7, (20, 20, 20), 4, cv2.LINE_AA)
+    return f
+
+
+def video(path, ground, frames, captions, soft=0.0, box=None):
+    """soft = the share of black of a shadow round the letters; box = a coloured box that stands behind a part of them"""
+    p = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{W}x{H}', '-r', '30', '-i', '-',
+                          '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '8', '-pix_fmt', 'yuv420p', path], stdin=subprocess.PIPE)
+    cut = slice(ROWS[0], ROWS[1])
+    ink = {t: [z[cut] for z in letters(t, LINE)] for *_, t in captions}
+    dark = {t: 1 - soft * cv2.GaussianBlur(both, (0, 0), 14)[..., None] for t, (_, both) in ink.items()}
+    for n in range(frames):
+        f = ground(n)
+        for a, b, t in captions:
+            if a <= n < b:
+                z = f[cut].astype(np.float32) * dark[t]
+                if box:
+                    z[60:170, box[0]:box[1]] = z[60:170, box[0]:box[1]] * 0.4 + np.float32((180, 90, 250)) * 0.6
+                f[cut] = np.rint(z * (1 - ink[t][1]) + 255 * ink[t][0]).astype(np.uint8)
+        p.stdin.write(f.tobytes())
+    p.stdin.close()
+    assert p.wait() == 0
+
+
+def read(captions):
+    """What lines.py answers about them: a little early, a little late"""
+    X, Y = 1000 / W, 1000 / H
+    return [[round(a / 30 + 0.05, 2), round(b / 30 - 0.05, 2), round(words(t)[0] * X, 1), round(words(t)[1] * X, 1), round(Y0 * Y, 1), round(Y1 * Y, 1), None, None, None, None, t] for a, b, t in captions]
+
+
+class Bare(unittest.TestCase):
+    def run_(self, ground, frames, captions, **more):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        src, out = (os.path.join(t.name, k) for k in ('s.mp4', 'o.mp4'))
+        video(src, ground, frames, captions, **more)
+        r = lift.lift(src, 'mov', read(captions), out)
+        made = grey(out, ROWS).astype(np.int16) if r['ok'] else None
+        return r, made, grey(src, ROWS).astype(np.int16), np.stack([cv2.cvtColor(ground(n)[ROWS[0]:ROWS[1]], cv2.COLOR_BGR2GRAY) for n in range(frames)]).astype(np.int16)
+
+    def test_letters_go_and_the_picture_comes_back_and_what_nobody_has_seen_stays(self):
+        r, made, src, want = self.run_(street, 120, MOVES)
+        self.assertEqual((r['ok'], r['plates'], r['bare']['pages'], r['bare']['stay'], r['bare']['shade'], r['unknown']), (True, [], 5, 0, None, 1), r)
+        self.assertEqual([(round(d[0] * 30), round(d[1] * 30), d[6], d[7]) for d in r['done']], [(a, b, b - a, 0) for a, b, _ in MOVES[:4]], 'on their very frames, and not on the light screen that goes on')
+        self.assertTrue(all(abs(v - LINE) <= 1.5 for v in r['bare']['line']), r['bare'])
+        off = np.abs(made - want)
+        for a, b, t in MOVES[:4]:
+            here = off[a:b, :, words(t)[0] - 20:words(t)[1] + 20]
+            self.assertLess(here.mean(), 5, t)
+            self.assertLess((here > 40).mean(), 0.01, t)
+        a, b, t = MOVES[4]
+        self.assertLess(np.abs(made - src)[a:b].mean(), 2, 'a caption nobody has seen the picture under stays whole')
+        self.assertLess(np.abs(made - src)[78:86].mean(), 2)
+
+    def test_a_soft_shadow_goes_too_and_a_card_that_comes_in_takes_nothing_along(self):
+        r, made, _, want = self.run_(app, 90, STANDS, soft=0.6)
+        self.assertEqual((r['ok'], r['bare']['pages'], len(r['done'])), (True, 3, 3), r)
+        self.assertAlmostEqual(r['bare']['shade']['share'], 0.6, delta=0.12)
+        off = np.abs(made - want)
+        for a, b, t in STANDS:
+            self.assertLess(off[a:b].mean(), 4, t)
+            self.assertLess((off[a:b] > 40).mean(), 0.012, t)
+
+    def test_a_word_of_the_app_under_the_caption_is_the_one_of_this_page(self):
+        captions = [(4, 26, 'and now'), (30, 48, 'every morning')]
+        r, made, _, want = self.run_(paper, 60, captions)
+        self.assertEqual((r['ok'], len(r['done']), 'unknown' in r), (True, 2, False), r)
+        off = np.abs(made - want)
+        self.assertLess((off[30:48] > 60).mean(), 0.0005, 'white paper fits on every page')
+
+    def test_a_coloured_box_behind_the_words_is_told_and_nothing_is_touched(self):
+        r, made, *_ = self.run_(app, 56, STANDS[:2], box=(420, 760))
+        self.assertEqual((r['ok'], made), (False, None), r)
+        self.assertGreater(r['bare'].get('rest', 1), bare.MOST, r)
+
+
+class Steady(unittest.TestCase):
+    """What was filled frame by frame is held still over time, in the light of each frame"""
+    def steadied(self, light, slips={}):
+        h, w, fill = 64, 96, lift.Fill.__new__(lift.Fill)
+        fill.F = [[np.full((h, w), v, np.uint8), *(np.full((h // 2, w // 2), 128, np.uint8) for _ in 'UV')] for v in light]
+        for n, v in slips.items():
+            fill.F[n][0][24:40, 32:64] = v
+        fill.cv2, fill.H, fill.W, fill.page = cv2, h, w, mock.Mock(turns=lambda n: False)
+        fill.to = {way: [np.zeros((h // 4, w // 4, 2), np.int16) for _ in light] for way in (1, -1)}
+        fill.grid = np.stack(np.meshgrid(np.arange(w // 4, dtype=np.float32), np.arange(h // 4, dtype=np.float32)), -1)
+        M = np.zeros((h, w), bool)
+        M[24:40, 32:64] = True
+        fill.steady(mock.Mock(on=list(range(len(light)))), [0, w, 0, h], [0, w, 0, h], M, M[::2, ::2])
+        return [int(f[0][30, 40]) for f in fill.F]
+
+    def test_a_frame_that_was_filled_otherwise_is_like_the_ones_round_it(self):
+        self.assertEqual(self.steadied([100] * 9, {4: 140}), [100] * 9)
+
+    def test_while_the_light_rises_each_frame_keeps_its_own(self):
+        light = [100, 100, 100, 115, 130, 145, 160]
+        self.assertEqual(self.steadied(light), light)
+
+
+if __name__ == '__main__':
+    unittest.main()

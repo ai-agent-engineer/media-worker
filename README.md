@@ -113,6 +113,7 @@ come from the same page.
 | `engine/sweep.py` | a batch item too: words of the source that still show in the finished video, every frame read (below) |
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
 | `engine/lift.py` | a batch item too: captions on a see-through plate taken off a video, the plate by its own sum, the letters from the frames beside (below) |
+| `engine/bare.py` | part of the lift: captions with no plate at all, white letters with a black line round them, found by that line on every frame (below) |
 | `engine/fineprint.py`, `engine/heal.py` | part of the lift: the fine print (the legal line) goes off the whole video in the same pass, letter by letter (below) |
 | `engine/scroll.py` | part of the lift: how far the screen of an app has been scrolled on each frame, so that what a caption hides is taken from where the page has moved on (below) |
 | `engine/title.py` | part of the lift too: titles on a calm ground go off in the same pass, stroke by stroke, so that nothing beside them changes (below) |
@@ -454,7 +455,17 @@ words and left the plate, or painted other hands. Such a plate hides nothing: in
 - **The screen of an app that is scrolled** (`engine/scroll.py`, 2026-12-25) hides whole words and things under three lines of a caption, and no frame beside shows them at
   the same place. But a page moves as one piece: its edges, without those that stand still over it (fine print, a header), agree on one number of rows from frame to
   frame. A letter's pixels then come from a frame up to 5 s away on which the page stands higher or lower, exact to a part of a row. A quick flick is no cut. It is a page
-  when it moves by 150 rows or more in one piece: the camera of 20 videos made 130 at most, a scrolled app makes 170 to 3000. Everything else goes as before.
+  when it moves by 150 rows or more in one piece: a scrolled app makes 170 to 3000, a camera seldom that much (130 at most in 20 videos), and a long slow pan over a room
+  that stands still gains from it just as well. Everything else goes as before.
+- **Captions without a plate** (`engine/bare.py`, 2026-12-25): when no see-through plate is found, white letters with a black line round them are looked for on the rows that
+  were read. Such a ring is on nothing else in a picture, so each frame tells by itself, to the pixel, which letters stand on it. The width of the line is measured, and a soft
+  shadow beyond it is taken off by its sum. `lift.bare: {line, shade, pairs, rest, pages, stay, odd}` tells what was found; `plates` is then empty. A coloured box behind the
+  spoken word, a shadow without a line or letters in a colour: `{ok: false}` with `bare.why`. Where nobody has seen the picture under such a caption (a quick move, a short
+  shot) it stays whole on its frames and is no row of `done`; `lift.unknown` says how many did.
+- **Where the pixels come from:** the frames beside the caption, followed as the picture moves, and once more as if it stood still (a card of an app that pops up over a grid
+  carries the way along with it). A frame that shows the very same picture is taken as it is, small words of an app included; of the others the one that fits everywhere round
+  the letters goes before one that fits only here. When those show too little, frames up to 8 s away. How well a frame must agree goes by the contrast there. At last each filled pixel takes
+  the middle value of the 7 frames round its own, so that nothing flickers.
 - **What stays visible:** scraps where a hand moves fast under big letters, smooth patches where a page under them is seen on no other frame.
   Lay a new caption on the same spot, as the caller does, and little of it is seen.
 - **Speed:** 1-2 minutes for 30-45 s of video on four free cores, the reading apart; at most 420 s in all, then `{ok: false}`.
