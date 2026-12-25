@@ -34,7 +34,7 @@ A run starts by clearing the last run's keys (RUN_KEYS) and Options.deliverUrl; 
 
 The repository is public, so are its Actions logs: nothing from the spec or the record (URLs, texts, field values)
 is ever printed. Engine output goes to WORK/log.txt (never uploaded); stdout gets step names, counts and timings only."""
-import argparse, base64, gzip, json, os, re, subprocess, sys, time, traceback, urllib.error, urllib.request
+import argparse, base64, concurrent.futures, gzip, json, os, re, subprocess, sys, time, traceback, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.join(os.path.dirname(HERE), 'engine')
@@ -54,8 +54,8 @@ def step(name):
     say(name)
 
 
-def http(method, url, body=None, headers=None, timeout=120, tries=4):
-    """JSON request with retries on 429 / 5xx / network errors. Returns the parsed answer (or {} for an empty one)."""
+def http(method, url, body=None, headers=None, timeout=120, tries=4, full=False):
+    """JSON request with retries on 429 / 5xx / network errors. Returns the parsed answer (or {} for an empty one); full = (answer, headers)."""
     data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
     # Cloudflare in front of some APIs answers 403 «error code: 1010» to Python's default User-Agent
     h = {'User-Agent': 'text-erase-worker/1', 'Accept': 'application/json'}
@@ -65,7 +65,8 @@ def http(method, url, body=None, headers=None, timeout=120, tries=4):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=h), timeout=timeout) as r:
                 raw = r.read()
-                return json.loads(raw) if raw.strip() else {}
+                got = json.loads(raw) if raw.strip() else {}
+                return (got, r.headers) if full else got
         except urllib.error.HTTPError as e:
             detail = e.read()[:300].decode('utf-8', 'replace')
             if e.code in (429, 500, 502, 503, 504) and k < tries - 1:
@@ -159,14 +160,36 @@ def cm_wait(rid, limit=1800):
 
 
 # ---- hosting (fal storage: free; the caller accepts its links) ----
-def host(path, name):
+STORAGE = 'https://rest.fal.ai/storage/upload/'
+ONE_PUT = 90 * 2 ** 20      # past ~100 MB the storage answers one PUT with 413; fal's own client goes over to parts at 90 MiB
+PART = 10 * 2 ** 20
+
+
+def host(path, name, mime='video/mp4'):
+    """A file on fal storage -> its link. One PUT; a file over ONE_PUT in parts, the way fal's own JS client does it (1.11, `multipartUpload`)."""
+    key, about = {'Authorization': 'Key ' + os.environ['FAL_KEY']}, {'content_type': mime, 'file_name': name}
     size = os.path.getsize(path)
-    if size > 95 * 2 ** 20: raise RuntimeError(f'output {size >> 20} MiB: over the one-PUT limit (multipart not built)')
-    key = {'Authorization': 'Key ' + os.environ['FAL_KEY']}
-    up = http('POST', 'https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3',
-              {'content_type': 'video/mp4', 'file_name': name}, headers=key)
-    with open(path, 'rb') as f: data = f.read()
-    http('PUT', up['upload_url'], data, headers={'Content-Type': 'video/mp4'}, timeout=600)
+    if size <= ONE_PUT:
+        up = http('POST', STORAGE + 'initiate?storage_type=fal-cdn-v3', about, headers=key)
+        with open(path, 'rb') as f: data = f.read()
+        http('PUT', up['upload_url'], data, headers={'Content-Type': mime}, timeout=600)
+        return up['file_url']
+    up = http('POST', STORAGE + 'initiate-multipart?storage_type=fal-cdn-v3', about, headers=key)
+    u = urllib.parse.urlsplit(up['upload_url'])                       # the token sits in the query: the part's number goes into the path
+    at = lambda leaf: urllib.parse.urlunsplit((u.scheme, u.netloc, f'{u.path}/{leaf}', u.query, ''))
+
+    def part(n):
+        with open(path, 'rb') as f:
+            f.seek((n - 1) * PART)
+            data = f.read(PART)
+        got, head = http('PUT', at(n), data, headers={'Content-Type': mime}, timeout=300, full=True)
+        etag = (got.get('etag') if isinstance(got, dict) else None) or head.get('etag')
+        if not etag: raise RuntimeError(f'part {n} of the upload came back without its etag')
+        return {'partNumber': n, 'etag': etag}
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        parts = list(pool.map(part, range(1, -(-size // PART) + 1)))
+    http('POST', at('complete'), {'parts': parts})
     return up['file_url']
 
 
