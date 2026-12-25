@@ -40,6 +40,11 @@ def app(n):
     return f
 
 
+def wall(n):
+    """A picture that stands still and has nothing white: beside white a letter with a hard shadow on one side has no edge on the other"""
+    return GROUND[:H, :W] // 4 * 3
+
+
 def paper(n):
     """Two white pages of a quiz, one after the other: the caption stands half over the answer of the second"""
     f = np.full((H, W, 3), 252, np.uint8)
@@ -48,13 +53,25 @@ def paper(n):
     return f
 
 
-def video(path, ground, frames, captions, soft=0.0, box=None):
-    """soft = the share of black of a shadow round the letters; box = a coloured box that stands behind a part of them"""
+def printed(n):
+    """The same with a line of fine print, in white with a shadow like the captions', that stands under them all the time"""
+    f = wall(n).astype(np.float32)
+    m = np.zeros((H, W), np.uint8)
+    cv2.putText(m, 'Generative content, not a real customer', (200, Y1 + 90), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 255, 2, cv2.LINE_AA)
+    m = m[..., None].astype(np.float32) / 255
+    return np.rint(f * (1 - 0.8 * np.roll(m, (2, 2), (0, 1))) * (1 - m) + 255 * m).astype(np.uint8)
+
+
+def video(path, ground, frames, captions, soft=0.0, box=None, line=LINE, hard=None):
+    """soft = the share of black of a shadow round the letters; box = a coloured box that stands behind a part of them; line = the black line's width; hard = how far
+    down and to the right a hard shadow of the letters stands"""
     p = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{W}x{H}', '-r', '30', '-i', '-',
                           '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '8', '-pix_fmt', 'yuv420p', path], stdin=subprocess.PIPE)
     cut = slice(ROWS[0], ROWS[1])
-    ink = {t: [z[cut] for z in letters(t, LINE)] for *_, t in captions}
+    ink = {t: [z[cut] for z in letters(t, line)] for *_, t in captions}
     dark = {t: 1 - soft * cv2.GaussianBlur(both, (0, 0), 14)[..., None] for t, (_, both) in ink.items()}
+    if hard:
+        dark = {t: d * (1 - 0.9 * cv2.GaussianBlur(np.roll(ink[t][0], (hard, hard), (0, 1)), (0, 0), 1.2)[..., None]) for t, d in dark.items()}
     for n in range(frames):
         f = ground(n)
         for a, b, t in captions:
@@ -75,12 +92,12 @@ def read(captions):
 
 
 class Bare(unittest.TestCase):
-    def run_(self, ground, frames, captions, **more):
+    def run_(self, ground, frames, captions, also=(), **more):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         src, out = (os.path.join(t.name, k) for k in ('s.mp4', 'o.mp4'))
         video(src, ground, frames, captions, **more)
-        r = lift.lift(src, 'mov', read(captions), out)
+        r = lift.lift(src, 'mov', [*read(captions), *also], out)
         made = grey(out, ROWS).astype(np.int16) if r['ok'] else None
         return r, made, grey(src, ROWS).astype(np.int16), np.stack([cv2.cvtColor(ground(n)[ROWS[0]:ROWS[1]], cv2.COLOR_BGR2GRAY) for n in range(frames)]).astype(np.int16)
 
@@ -118,6 +135,24 @@ class Bare(unittest.TestCase):
         r, made, *_ = self.run_(app, 56, STANDS[:2], box=(420, 760))
         self.assertEqual((r['ok'], made), (False, None), r)
         self.assertGreater(r['bare'].get('rest', 1), bare.MOST, r)
+
+    def test_letters_with_a_shadow_and_no_line_go_too(self):
+        small = [[0.0, 3.0, 185, 780, 1000 * (Y1 + 66) / H, 1000 * (Y1 + 96) / H, None, None, None, None, 'Generative content, not a real customer']]
+        for name, ground, also, more in (('soft', app, (), {'soft': 0.6}), ('hard', wall, (), {'hard': 5}), ('both, over fine print', printed, small, {'soft': 0.6, 'hard': 5})):
+            with self.subTest(name):
+                r, made, _, want = self.run_(ground, 90, STANDS, also=also, line=0, **more)
+                self.assertEqual((r['ok'], r['bare'].get('soft'), r['bare']['pages']), (True, True, 3), r)
+                self.assertEqual([(round(d[0] * 30), round(d[1] * 30)) for d in r['done']], [(a, b) for a, b, _ in STANDS], r)
+                self.assertLess(r['bare']['rest'], 0.02, r)
+                off = np.abs(made - want)
+                for a, b, t in STANDS:
+                    self.assertLess(off[a:b].mean(), 4, t)
+                    self.assertLess((off[a:b] > 40).mean(), 0.012, t)
+
+    def test_letters_without_a_line_leave_the_ones_with_one_as_they_were(self):
+        """The second search begins only where the first gives nothing"""
+        with mock.patch.object(bare, 'cast_of', side_effect=AssertionError('not asked for')):
+            self.assertTrue(self.run_(app, 90, STANDS, soft=0.6)[0]['ok'])
 
 
 class Steady(unittest.TestCase):
