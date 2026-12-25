@@ -310,6 +310,7 @@ middle and a light ground; letters one can see through (78 % white) are computed
   (the stretches wanted), `rows` (where to look, in thousandths of the height). **Out:** an H.264 strip with only the
   line's rows and columns, plus `heal: {ok, t0, t1, size, rows, cols, left, trace}` that says where and when to lay it (`left`, `trace`: what is still there); pixels the line
   does not touch are the source's own, and a frame without the line passes through untouched.
+- A print of two paragraphs (an empty line between them) goes as one, when the lines are of one height and the gap is up to 2.6 of it (2026-12-25).
 - **Left alone** (`heal: {ok: false, why}`, `out` = that JSON): no constant light letters there, a ground as light as the
   letters in every frame, a block over 200 px tall, over 30 % of the line's pattern still there after healing, any error. The
   other items of the batch are never affected; the caller keeps its own cover for that case.
