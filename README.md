@@ -462,13 +462,20 @@ words and left the plate, or painted other hands. Such a plate hides nothing: in
 - **Captions without a plate** (`engine/bare.py`, 2026-12-25): when no see-through plate is found, white letters with a black line round them are looked for on the rows that
   were read. Such a ring is on nothing else in a picture, so each frame tells by itself, to the pixel, which letters stand on it. The width of the line is measured, and a soft
   shadow beyond it is taken off by its sum. `lift.bare: {line, shade, pairs, rest, pages, stay, odd}` tells what was found; `plates` is then empty. A coloured box behind the
-  spoken word or letters in a colour: `{ok: false}` with `bare.why`. Where nobody has seen the picture under such a caption (a quick move, a short
+  spoken word: `{ok: false}` with `bare.why`. Where nobody has seen the picture under such a caption (a quick move, a short
   shot) it stays whole on its frames and is no row of `done`; `lift.unknown` says how many did.
 - **White letters with only a shadow** (the same file, 2026-12-25; one original in nine): looked for where the first search explains less than 0.7 of the lines that were read in the captions' size (`bare.of`; the look that explains 1.3 times more wins, one that explains under 0.3 is refused: round buttons of an app on the captions' rows were the "captions" of a whole video once). There a white
   piece counts as a letter when the ring round it is darker than white, on the rows and in the height of what was read; fine print in the same white is left out by its height.
   The shadow, soft all round or hard on one side, is fitted on frames with and without a caption (`cast_of`); a second hard one close to the letters is measured by direction
   and goes with them, as a line does (`hard_of`). `bare.soft: true` says so, `line` = how far that reaches. When neither search helps, `bare.soft` holds what the second found.
-  Two things it refuses with a `why`: a shadow that reaches past `HARDEST` (it is a plate) and pages of which most have letters of another look (one word in a colour).
+  Two things it refuses with a `why`: a shadow that reaches past `HARDEST` (it is a plate) and pages of which most have letters of another look.
+- **Words in another colour beside the white ones** (the same file, 2026-12-25; one original in eleven): asked for when white letters alone leave lines unexplained. A flat colour whose pieces on the
+  captions' rows are as tall as letters and have a caption's ring round them, and that comes again on other lines, is one of the captions' inks (`inks_of`, two at most, `bare.inks`); the search then runs
+  once more with it. Such a look has to explain nine lines in ten and leave next to nothing on the picture beside (`WHOLE`, `PURE`); else the video is told «something else stands round the letters in a
+  colour» and its white words stay too, for they have the same look (thin gold letters that come out of a blur).
+- **Lines whose words come one by one** stand where the whole line will, beside the middle: they count when their letters are the next frame's and its other words are not there yet.
+- **When hardly any frame comes clean, nothing is touched** (`WORTH` in `engine/lift.py`): captions of which less than a quarter of the frames can go stay altogether, `why`: «nobody has seen what is under
+  most of the letters». Letters that jump up on every word came off on 25 of 183 frames, with a thin dark edge left there; the other originals it was measured on have a third at least.
 - **Where the pixels come from:** the frames beside the caption, followed as the picture moves, and once more as if it stood still (a card of an app that pops up over a grid
   carries the way along with it). A frame that shows the very same picture is taken as it is, small words of an app included; of the others the one that fits everywhere round
   the letters goes before one that fits only here. When those show too little, frames up to 8 s away. How well a frame must agree goes by the contrast there. At last each filled pixel takes

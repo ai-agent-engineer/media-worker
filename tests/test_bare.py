@@ -15,6 +15,7 @@ LINE = 7                                    # pixels the black line reaches from
 ROWS = Y0 - 120, Y1 + 120                   # the part of the frame that is compared
 #         first frame, frame after the last, words
 MOVES = [(4, 30, 'every morning'), (30, 60, 'and now'), (66, 78, 'so easy'), (86, 104, 'I love it'), (112, 120, 'never seen')]
+GOLD = 132, 226, 231
 BUTTONS = [(82, 87, 'so'), (87, 92, 'it')]
 STANDS = [(4, 26, 'every morning'), (26, 48, 'and now'), (54, 80, 'I love it')]
 
@@ -54,6 +55,14 @@ def paper(n):
     return f
 
 
+def door(n):
+    """The same wall, and up to frame 40 something white stands where the end of the caption will be"""
+    f = wall(n)
+    if n < 40:
+        f[Y0 - 100:Y1 + 100, 640:900] = 250
+    return f
+
+
 def printed(n):
     """The same with a line of fine print, in white with a shadow like the captions', that stands under them all the time"""
     f = wall(n).astype(np.float32)
@@ -73,24 +82,29 @@ def buttons(n):
     return f
 
 
-def video(path, ground, frames, captions, soft=0.0, box=None, line=LINE, hard=None):
+def video(path, ground, frames, captions, soft=0.0, box=None, line=LINE, hard=None, inks={}, grows=0):
     """soft = the share of black of a shadow round the letters; box = a coloured box that stands behind a part of them; line = the black line's width; hard = how far
-    down and to the right a hard shadow of the letters stands"""
+    down and to the right a hard shadow of the letters stands; inks = {words: (from which column their letters have another colour, that colour)}; grows = so many
+    frames only the first letters of each caption stand, where they will stand in the whole one"""
     p = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{W}x{H}', '-r', '30', '-i', '-',
                           '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '8', '-pix_fmt', 'yuv420p', path], stdin=subprocess.PIPE)
     cut = slice(ROWS[0], ROWS[1])
     ink = {t: [z[cut] for z in letters(t, line)] for *_, t in captions}
     dark = {t: 1 - soft * cv2.GaussianBlur(both, (0, 0), 14)[..., None] for t, (_, both) in ink.items()}
+    colour = {t: np.full((1, W, 3), 255, np.float32) for t in ink}
+    for t, (x, c) in inks.items():
+        colour[t][:, x:] = c
     if hard:
         dark = {t: d * (1 - 0.9 * cv2.GaussianBlur(np.roll(ink[t][0], (hard, hard), (0, 1)), (0, 0), 1.2)[..., None]) for t, d in dark.items()}
     for n in range(frames):
         f = ground(n)
         for a, b, t in captions:
             if a <= n < b:
-                z = f[cut].astype(np.float32) * dark[t]
+                part = np.float32(np.arange(W) < (W // 2 if n < a + grows else W))[None, :, None]
+                z = f[cut].astype(np.float32) * (1 - (1 - dark[t]) * part)
                 if box:
                     z[60:170, box[0]:box[1]] = z[60:170, box[0]:box[1]] * 0.4 + np.float32((180, 90, 250)) * 0.6
-                f[cut] = np.rint(z * (1 - ink[t][1]) + 255 * ink[t][0]).astype(np.uint8)
+                f[cut] = np.rint(z * (1 - ink[t][1] * part) + colour[t] * ink[t][0] * part).astype(np.uint8)
         p.stdin.write(f.tobytes())
     p.stdin.close()
     assert p.wait() == 0
@@ -126,6 +140,12 @@ class Bare(unittest.TestCase):
         self.assertLess(np.abs(made - src)[a:b].mean(), 2, 'a caption nobody has seen the picture under stays whole')
         self.assertLess(np.abs(made - src)[78:86].mean(), 2)
 
+    def test_captions_that_hardly_go_stay_altogether(self):
+        """Letters that jump up on every word: 25 frames of 183 were taken off, by a line that was measured too thin, and a dark edge was left there"""
+        with mock.patch.object(lift, 'WORTH', 0.95):
+            r, made, *_ = self.run_(street, 120, MOVES)
+        self.assertEqual((r['ok'], made, r['unknown'], r['why']), (False, None, 1, 'nobody has seen what is under most of the letters'), r)
+
     def test_a_soft_shadow_goes_too_and_a_card_that_comes_in_takes_nothing_along(self):
         r, made, _, want = self.run_(app, 90, STANDS, soft=0.6)
         self.assertEqual((r['ok'], r['bare']['pages'], len(r['done'])), (True, 3, 3), r)
@@ -159,6 +179,44 @@ class Bare(unittest.TestCase):
                 for a, b, t in STANDS:
                     self.assertLess(off[a:b].mean(), 4, t)
                     self.assertLess((off[a:b] > 40).mean(), 0.012, t)
+
+    def test_words_in_another_colour_go_with_the_white_ones(self):
+        inks = {'every morning': (W // 2, GOLD), 'I love it': (0, GOLD), 'and now': (W // 2, GOLD)}
+        for name, ground, more in (('with a line', app, {}), ('with a shadow', wall, {'line': 0, 'hard': 5})):
+            with self.subTest(name):
+                r, made, _, want = self.run_(ground, 90, STANDS, inks=inks, **more)
+                self.assertEqual((r['ok'], len(r['bare'].get('inks', []))), (True, 1), r)
+                self.assertEqual(sum(d[6] for d in r['done']), sum(b - a for a, b, _ in STANDS), r)
+                off = np.abs(made - want)
+                for a, b, t in STANDS:
+                    self.assertLess(off[a:b].mean(), 4, t)
+                    self.assertLess((off[a:b] > 40).mean(), 0.012, t)
+
+    def test_a_look_in_colour_that_does_not_take_all_off_cleanly_is_no_look(self):
+        """Thin gold letters that come out of a blur left pieces and whole words on the picture"""
+        inks = {t: (0, GOLD) for *_, t in STANDS}
+        for name, but in (('something is left round them', {'PURE': -1}), ('it does not explain all lines', {'WHOLE': 1.01})):
+            with self.subTest(name), mock.patch.multiple(bare, **but):
+                r, made, *_ = self.run_(app, 90, STANDS, inks=inks)
+                self.assertEqual((r['ok'], made), (False, None), r)
+
+    def test_a_line_whose_words_come_one_by_one_goes_from_its_first_word_on(self):
+        r, made, _, want = self.run_(app, 90, STANDS, grows=9)
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(sum(d[6] for d in r['done']), sum(b - a for a, b, _ in STANDS), r)
+        off = np.abs(made - want)
+        for a, b, t in STANDS:
+            self.assertLess((off[a:a + 9] > 40).mean(), 0.012, t)
+
+    def test_a_line_that_is_lost_from_sight_in_part_is_not_one_that_grows(self):
+        """Over a white floor the last letters of a whole line were not found: the others went and «es,» stayed"""
+        a, b, t = 6, 70, 'every morning'
+        r, made, src, want = self.run_(door, 90, [(a, b, t), (74, 86, 'and now')], line=0, soft=0.4)
+        self.assertTrue(r['ok'], r)
+        ink, off = letters(t, 0)[0][ROWS[0]:ROWS[1], :, 0] > 0.9, np.abs(made - want)
+        first, last = ink & (np.arange(W) < 640), ink & (np.arange(W) >= 640)
+        near = (cv2.dilate(last.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0) & ~ink      # over white only the shadow beside a letter tells
+        self.assertEqual([n for n in range(a, b) if off[n, first].mean() > 20 or off[n, last if n >= 40 else near].mean() > 20], [], 'the whole line went, on all its frames')
 
     def test_letters_without_a_line_leave_the_ones_with_one_as_they_were(self):
         """The second search begins only where the first gives nothing"""

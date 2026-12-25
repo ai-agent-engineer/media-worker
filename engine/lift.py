@@ -82,6 +82,7 @@ STEPS, SOME, WELL = (4, 8, 12, 18, 26), 0.02, 4     # frames back and forth in w
 BACK, STATES, RANKS = 2.5, 4, 3     # seconds and captions back and forth in which the letters' pixels are looked for, and how many frames a pixel may try
 LONG, MORE = (8, 10), 12        # the same seconds and captions when those do not show enough, and at most so many frames of them
 EVEN = 2.0, 8.0             # the spread, in grey levels, of a picture in which nobody sees that a piece is painted, and of one in which everybody does
+WORTH = 0.25                    # captions of which less than this can go stay altogether: letters that jump up on every word had 0.14, their look was measured wrong and what went left a thin dark edge; the others of a month have 0.34 at least
 GUESS, RESTLESS = 0.28, 20.0    # a bare caption stays when so much of it would be painted; so many grey levels from frame to frame count as all of it
 SAMELIGHT = 6.0             # grey levels between two of them where no letter stands: more is another light
 CALM = 3                    # frames back and forth of which the middle one stays
@@ -1583,10 +1584,10 @@ def filled(F, V, plates, on, shut, stay, k, cv2, threads, mark, t0, at, told, to
     near = [s for s, b in zip(near, bad) if not b]
     plates = [p for p, b in zip(plates, bad) if not b]
     if any(bad):
-        told = {**told, 'unknown': sum(bad)}
+        told, was = {**told, 'unknown': sum(bad)}, sum(1 for h in on if h)
         on = [{p: m for p, m in h.items() if p in plates} for h in on]
-        if not plates:
-            return {'ok': False, 'why': 'nobody has seen what is under the letters', **told, 'seconds': round(time.time() - t0, 1)}, [], 0
+        if sum(1 for h in on if h) < WORTH * was:
+            return {'ok': False, 'why': 'nobody has seen what is under ' + ('most of the letters' if plates else 'the letters'), **told, 'seconds': round(time.time() - t0, 1)}, [], 0
     X, Y = 1000 / V['w'], 1000 / V['h']
     held = np.cumsum(stay)      # a caption with a kept shot in the middle is told in two parts
     done = [[round(r[0] / V['fps'], 2), round((r[-1] + 1) / V['fps'], 2), *(round(v, 1) for v in (p.rc[0] * X, p.rc[1] * X, (p.rc[2] + top) * Y, (p.rc[3] + top) * Y)),
