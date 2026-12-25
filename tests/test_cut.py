@@ -149,14 +149,16 @@ class Tiles(unittest.TestCase):
                     self.assertLess(abs(float(x[35:65, 10:30].mean()) - (60 + n % 50)), 8)
 
     def test_how_loud_a_voice_is_on_every_frame(self):
-        """Speech (700 Hz) from frame 60 to 90 and from 100 on, music (120 Hz, twice as strong) all the time; the file ends at frame 180"""
+        """Speech (700 Hz) from frame 60 to 90 and from 100 on, music (120 Hz, twice as strong) all the time, the s of its last word (5500 Hz) from 90 to 96; the file ends
+        at frame 180"""
         video(self.src, sound=False)
         t = np.arange(6 * SR) / SR
         talk = ((t >= 2) & (t < 3)) | (t >= 100 / 30)
-        (0.2 * np.sin(2 * np.pi * 120 * t) + 0.1 * talk * np.sin(2 * np.pi * 700 * t)).astype(np.float32).tofile(self.src + '.f32')
+        s = (t >= 3) & (t < 3.2)
+        (0.2 * np.sin(2 * np.pi * 120 * t) + 0.1 * talk * np.sin(2 * np.pi * 700 * t) + 0.03 * s * np.sin(2 * np.pi * 5500 * t)).astype(np.float32).tofile(self.src + '.f32')
         both = os.path.join(self.t.name, 'both.mp4')
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', self.src, '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', self.src + '.f32', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', both], check=True)
-        body = {'tiles': 1, 'source': URL, 'fps': 30, 'w': 18, 'h': 32, 'rows': [[40, 110], [170, 185]], 'sound': 1}
+        body = {'tiles': 1, 'source': URL, 'fps': 30, 'w': 18, 'h': 32, 'rows': [[40, 110], [170, 185]], 'sound': 1, 'hiss': 1}
         r = tiles.render_safe(body, {URL: both}, os.path.join(self.t.name, 'out'))['tiles']
         self.assertEqual((r['ok'], r['n'], [len(x) for x in r['sound']]), (True, 180, [71, 16]))
         level = dict(zip(range(40, 111), r['sound'][0]))
@@ -164,14 +166,21 @@ class Tiles(unittest.TestCase):
         self.assertTrue(all(level[f] in range(-26, -20) for f in [*range(61, 89), *range(101, 111)]), r['sound'][0])        # a sine of 0.1 = -23 dB
         self.assertTrue(all(level[f] < -34 for f in [*range(40, 59), *range(92, 99)]), r['sound'][0])                       # the music alone
         self.assertEqual(r['sound'][1][-4:], [-99] * 4)                                                                       # past the end
-        self.assertIsNone(tiles.render_safe(body, {URL: self.src}, os.path.join(self.t.name, 'mute'))['tiles']['sound'])      # a video without sound
+        hiss = dict(zip(range(40, 111), r['hiss'][0]))
+        self.assertTrue(all(hiss[f] in range(-37, -31) for f in range(91, 95)), r['hiss'][0])                               # a sine of 0.03 = -33.5 dB, all but gone from the
+        self.assertTrue(all(hiss[f] < -50 for f in [*range(40, 59), *range(62, 88), *range(98, 110)]), r['hiss'][0])         # voice's band; neither voice nor music is in this one
+        self.assertEqual([len(x) for x in r['hiss']], [71, 16])
+        mute = tiles.render_safe(body, {URL: self.src}, os.path.join(self.t.name, 'mute'))['tiles']                           # a video without sound
+        self.assertEqual((mute['ok'], mute['sound'], mute['hiss']), (True, None, None))
+        del body['hiss']
+        self.assertEqual(tiles.render_safe(body, {URL: both}, os.path.join(self.t.name, 'one'))['tiles'], {k: r[k] for k in ('ok', 'n', 'rows', 'sound')})
         del body['sound']
         self.assertEqual(tiles.render_safe(body, {URL: both}, os.path.join(self.t.name, 'old'))['tiles'], {'ok': True, 'n': 180, 'rows': [[40, 110], [170, 185]]})
 
     def test_a_bad_body_is_refused(self):
         ok = {'tiles': 1, 'source': URL, 'fps': 30, 'w': 45, 'h': 80, 'rows': [[0, 80]]}
         self.assertEqual(media_job.batch_plan({'items': [{'k': 't', 'body': ok}]})[0][1], 'tiles')
-        for k in ({'tiles': 2}, {'more': 1}, {'sound': True}, {'sound': 2}, {'w': 4}, {'rows': []}, {'rows': [[5, 4]]}, {'rows': [[0, 240]]}, {'rows': [[0, 1]] * 61}, {'w': 540, 'h': 960}, {'source': 'file:///etc/passwd'}):
+        for k in ({'tiles': 2}, {'more': 1}, {'sound': True}, {'sound': 2}, {'hiss': True}, {'hiss': 0}, {'w': 4}, {'rows': []}, {'rows': [[5, 4]]}, {'rows': [[0, 240]]}, {'rows': [[0, 1]] * 61}, {'w': 540, 'h': 960}, {'source': 'file:///etc/passwd'}):
             with self.assertRaises(media_job.audiomix.Refused, msg=str(k)):
                 media_job.batch_plan({'items': [{'k': 't', 'body': {**ok, **k}}]})
 
