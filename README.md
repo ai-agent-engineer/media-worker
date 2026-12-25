@@ -481,7 +481,7 @@ On the opening picture of a product ad, a few things laid out over a blurred pho
 title and erased a lipstick, or took half of a pair of sunglasses with it. Behind such a title nothing has to be found again: what stands between
 the letters says what is under them.
 - **In:** `title: [{rows: [y0, y1], times: [[from, to], …], shot: [from, to], text}, …]`, at most 40: where (thousandths of the height), when, inside which shot
-  (seconds) and as what a reader saw it. The rows may be off by 130 ‰. A title is looked for and taken off inside its shot only. `bands: []` is allowed.
+  (seconds) and as what a reader saw it. The rows may be off by 130 ‰. A title is taken off inside its shot, and for up to 0.25 s past its cuts where a whip carries it on. `bands: []` is allowed.
 - **Out:** the same file as for the captions and the fine print, one encode for all (a title alone is reason enough for a file), and `lift.title: {asked}`, one answer per
   ask in order: `ok`, or `why` the title stays (`nobody read it`, `no calm ground`, `it can still be read`); `rows`, `cols` = where its words stand, `shown` = the seconds it is
   gone from, `calm` = how far the ground is off its own slow course round the words and close to the letters, in grey levels. A title goes whole or not at all.

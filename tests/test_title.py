@@ -146,6 +146,17 @@ class Judged(unittest.TestCase):
             np.testing.assert_array_equal(P[0], planes(draw(n))[0], 'other words that come after it stay')
         self.assertEqual(told[0]['shown'], [0.0, 3.0])
 
+    def test_a_whip_carries_it_past_the_cut_but_the_next_shot_keeps_its_own(self):
+        after, lines = BLUR[::-1, ::-1], [line(0, 3.2, box(), WORDS)]
+        for stands, last in (96, 98), (180, 93):         # it stands 6 frames past the cut at 3 s, or for good
+            draw = lambda n: words(BLUR) if n < stands else after
+            (t,), told = learn(draw, lines, count=180)
+            self.assertEqual((t.last + 1, told[0]['shown']), (last, [0.0, round(last / 30, 3)]))
+            for n in 95, 97:
+                P = planes(draw(n))
+                t.off(n, P)
+                self.assertLess(np.percentile(off(P, BLUR if n < min(stands, last) else draw(n), box()), 99), 8, (stands, n))
+
     def test_a_line_of_the_shot_before_does_not_count(self):
         gone, told = learn(lambda n: words(BLUR), [line(0, 3.08, box(), WORDS)], shot=(3, 6), count=180)
         self.assertEqual(told[0]['why'], 'nobody read it')

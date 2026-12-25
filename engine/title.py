@@ -31,7 +31,8 @@ CLOSE, FINE = 24, 12    # and close to the letters
 LOOKS = 5               # frames a title is tried on
 WRONG = 0.25            # share of a line's letters the reader may get wrong
 AWAY = 130              # thousandths the asked rows may be off
-EARLY, CUT = 0.5, 0.1    # seconds before and after the reader saw it in which it may fade, and how far outside its shot: the caller's cuts are that exact
+EARLY, CUT, PAST = 0.5, 0.1, 0.25    # seconds before and after the reader saw it in which it may fade; how far outside its shot: the caller's cuts are that exact, and a whip
+#                         carries a title a few frames further (7 at most in 55), unless it goes on standing there: then it is the next shot's
 LIKE = 0.6              # and how alike what stands there then is to the title (1 = the same shape)
 SEEN, NEXT = 0.12, 0.17 # seconds inside its shot a line must be seen to count; and how long before and after it was read its place is still its place (the reader looks six times a second)
 ASKS = 40
@@ -197,11 +198,12 @@ def learn(asks, lines, V, count, some, read=None):
             told[-1]['why'] = 'nobody read it'
             continue
         a, b = max(s, min(l[0] for l in mine)), min(e, max(l[1] for l in mine))
-        t = Title([box(l, s, e) for l in mine], [box(l, s, e) for l in here if l not in mine], frame(max(s - CUT, a - EARLY)), frame(min(e + CUT, b + EARLY)) - 1, V)
+        t = Title([box(l, s, e) for l in mine], [box(l, s, e) for l in here if l not in mine], frame(max(s - PAST, a - EARLY)), frame(min(e + PAST, b + EARLY)) - 1, V)
+        t.cuts = frame(s - CUT), frame(e + CUT) - 1
         t.at = sorted({min(count - 1, frame(a + (b - a) * r)) for r in np.linspace(0.1, 0.9, LOOKS)})
-        told[-1].update(rows=[min(l[4] for l in mine), max(l[5] for l in mine)], cols=[min(l[2] for l in mine), max(l[3] for l in mine)], shown=[round(t.first / fps, 3), round((t.last + 1) / fps, 3)])
+        told[-1].update(rows=[min(l[4] for l in mine), max(l[5] for l in mine)], cols=[min(l[2] for l in mine), max(l[3] for l in mine)])
         T.append((t, told[-1], q))
-    F = some(sorted({n for t, _, _ in T for n in t.at})) if T else {}
+    F = some(sorted({n for t, _, _ in T for n in (*t.at, t.first, t.last)})) if T else {}
     good = []
     for t, tell, q in T:
         looks, left = [], 0
@@ -212,6 +214,10 @@ def learn(asks, lines, V, count, some, read=None):
             for first in (True, False):
                 if n == (t.at[0] if first else t.at[-1]):
                     t.shape[first] = light
+        for n, end in (t.first, t.cuts[0]), (t.last, t.cuts[1]):
+            if abs(n - sum(t.sure) / 2) > abs(end - sum(t.sure) / 2) and t.like(t.letters(t.half(t.cut(F[n])), n)[2], n) >= LIKE:
+                t.first, t.last = (end, t.last) if n == t.first else (t.first, end)
+        tell['shown'] = [round(t.first / fps, 3), round((t.last + 1) / fps, 3)]
         tell['calm'] = [round(float(v), 2) for v in np.median(looks, 0)]
         if any(v > most for v, most in zip(tell['calm'], (ROUND, BETWEEN))):
             tell['why'] = 'no calm ground'
