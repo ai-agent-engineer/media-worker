@@ -225,7 +225,8 @@ def write(shots, snd, w, h, fps, tags, base):
     then read the file back. -> (path, {frames, worst}, why it is not what was asked or None)"""
     small, out = base + '.gray', base + '.mp4'
     grey = f'scale={SMALL[0]}:{SMALL[1]}:flags=area,format=gray'
-    enc = subprocess.Popen([*QUIET, '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-',
+    # the tags stand on the raw frames too: ffmpeg 7 and later take untagged ones for BT.601 and convert them to what the file is tagged
+    enc = subprocess.Popen([*QUIET, '-y', *tags, '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-',
                             *(['-f', 'wav', '-i', snd, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '256k'] if snd else ['-map', '0:v']),
                             '-c:v', 'libx264', '-preset', 'fast', '-crf', CRF, '-maxrate', str(TOP), '-bufsize', str(TOP), '-pix_fmt', 'yuv420p', *tags,
                             '-movflags', '+faststart', '-f', 'mp4', out, '-map', '0:v', '-vf', grey, '-f', 'rawvideo', small],
