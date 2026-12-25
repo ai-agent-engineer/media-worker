@@ -24,7 +24,7 @@ What the words mean (an app screen that stays in its language, a brand name set 
 
 This file runs twice: the worker imports it (numpy only, plan and render), and render() starts it as a program of its own, with the
 reader's packages (READER, installed on first use into the job's folder) and without the job's secrets in its environment."""
-import json, os, re, subprocess, sys
+import importlib.util, json, os, re, subprocess, sys
 
 from stills import ENV, Refused, probe, sniff
 
@@ -220,7 +220,9 @@ def sweep(source, clean, result, read, sheet=None, erased=None):
 
 # ── the worker's side ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def _packages(folder):
-    """The reader's packages in the job's folder, installed once. -> PYTHONPATH"""
+    """The reader's packages in the job's folder, installed once; the farm's machine has them (farm/Dockerfile). -> PYTHONPATH"""
+    if importlib.util.find_spec('rapidocr'):
+        return ''
     lib = os.path.join(folder, 'reader')
     if not os.path.isdir(lib):
         env = {**ENV, 'HOME': os.environ.get('HOME', '/tmp'), **{k: v for k, v in os.environ.items() if k in ('PIP_CACHE_DIR', 'PIP_INDEX_URL', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'PIP_CERT')}}

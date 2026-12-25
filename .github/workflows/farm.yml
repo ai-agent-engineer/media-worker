@@ -1,0 +1,17 @@
+# The machine of the farm (farm/README.md), whenever what it is made of changes: it can be built, every engine passes its tests on it, the browser of the
+# smoke tests starts. No secrets.
+name: farm
+on:
+  push:
+    paths: [farm/**, requirements.txt, engine/sweep.py, engine/vidloc.py, .github/workflows/farm.yml]
+permissions:
+  contents: read
+jobs:
+  farm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -q -t farm -f farm/Dockerfile .
+      - run: docker run --rm -v "$PWD/tests:/app/tests:ro" -e SWEEP_READER=1 farm python -m unittest discover -s tests -v
+      - run: docker run --rm farm node -e "require('playwright').chromium.launch().then(b => b.close()).then(() => console.log('the browser starts'))"

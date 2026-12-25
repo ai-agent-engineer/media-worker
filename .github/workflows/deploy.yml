@@ -1,0 +1,42 @@
+# main → the farm (farm/README.md): after the tests of a push to main are green, that commit is what the farm runs. The keys of the jobs go along from this
+# repository's secrets, so they are typed in one place. Without a farm (no MODAL_TOKEN_ID) nothing happens.
+name: deploy
+on:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - name: is there a farm
+        id: farm
+        run: if [ -n "$MODAL_TOKEN_ID" ]; then echo "there=yes" >>"$GITHUB_OUTPUT"; else echo "no MODAL_TOKEN_ID in the repository's secrets, nothing to deploy to"; fi
+      - uses: actions/checkout@v5
+        if: steps.farm.outputs.there
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-python@v6
+        if: steps.farm.outputs.there
+        with:
+          python-version: '3.13'
+      - name: deploy
+        if: steps.farm.outputs.there
+        env:
+          AIRTABLE_TOKEN: ${{ secrets.AIRTABLE_TOKEN }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+        run: |
+          pip install -q "$(grep '^modal==' farm/test-requirements.txt)"
+          modal secret create media-worker AIRTABLE_TOKEN="$AIRTABLE_TOKEN" FAL_KEY="$FAL_KEY" --force
+          modal deploy farm/app.py
