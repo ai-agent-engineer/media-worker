@@ -87,14 +87,26 @@ class Film(unittest.TestCase):
             shown = self.frames(body([clip(1, 0, 1, 1)]), *range(30))
             self.assertEqual([number(f) for f in shown], [want(30 + n) for n in range(30)], fps)
 
-    def test_a_slowed_clip_shows_the_last_frame_before_the_moment(self):
-        """Measured on a clip at 70 % that begins at 1.733 s with trim_start 0.65: frame of the film -> frame of the source."""
+    def test_a_start_rounded_past_a_frame_begins_with_the_next_one(self):
+        """A frame of 14.16667 s is before a trim_start of 14.167: four clips of four began with the one after it."""
+        tc.video(self.src, sound=False)
+        for trim, first in ((0.667, 21), (0.666, 20), (2 / 3, 20), (0.7, 21)):
+            self.assertEqual([number(f) for f in self.frames(body([clip(1, 0, 1, trim)]), 0, 1, 7)], [first, first + 1, first + 7], trim)
+
+    def test_a_slowed_clip_is_a_strip_of_frames_of_its_own(self):
+        """Measured on a clip at 70 % that begins at 1.733 s with trim_start 0.65: frame of the film -> frame of the source. Then on short ones at 52 % in a row, which begin
+        between two frames of the film."""
         seen = {52: 20, 53: 20, 54: 21, 55: 22, 56: 22, 57: 23, 58: 24, 59: 24, 60: 25, 61: 26, 62: 26, 63: 27, 64: 28, 65: 29, 70: 32, 71: 33, 72: 33, 73: 34, 80: 39, 81: 40, 82: 40,
                 83: 41, 91: 47, 92: 47, 93: 48, 94: 49}
         tc.video(self.src, sound=False)
         b = body([clip(1, 1.733, 1.432, 0.65, trim_duration=1, speed='70%')], 4)
         self.assertEqual([number(f) for f in self.frames(b, *seen)], list(seen.values()))
         self.assertEqual(int(self.frames(b, 95)[0][0].max()), 16)                                    # 3.167 s: it is over
+        b = body([clip(1, round(1.2 + n * 0.192, 3), 0.192, 2.1, trim_duration=0.1, speed='52%') for n in range(6)], 3)
+        self.assertEqual([number(f) - 63 for f in self.frames(b, *range(36, 71))], [0, 1, 2, 2, 3, 3] * 4 + [0, 1, 2, 2, 3] + [0, 1, 2, 2, 3, 3])
+        film.plan(body([clip(1, 0, 1.766, 1, trim_duration=1.37, speed='78%')], 2))                    # a rounded speed: 10 ms short, but no frame is missing
+        with self.assertRaisesRegex(film.Refused, 'speed or trim_duration'):
+            film.plan(body([clip(1, 0, 1.766, 1, trim_duration=1.33, speed='78%')], 2))
 
     def test_the_same_clip_twice_at_once_and_a_way_back_in_time(self):
         tc.video(self.src, sound=False)
@@ -125,12 +137,29 @@ class Film(unittest.TestCase):
         y = self.frames(body([{**group, 'elements': [group['elements'][0], soft]}]), 5)[0][0]
         self.assertAlmostEqual(int(y[160, 45]), (180 + 16) / 2, delta=4)
 
+    def test_layers_of_a_group_are_put_together_before_its_mask_and_its_fade(self):
+        flat(self.flat, 180)
+        both = [{**SHAPE, 'track': 1, 'time': 0, 'duration': 1}, clip(2, 0, 1, source=FLAT)]             # white, and a grey clip that hides it
+        soft = {**SHAPE, 'track': 3, 'width': '50%', 'height': '50%', 'blur': 12, 'mask_mode': 'alpha'}
+        y = self.frames(body([{'type': 'composition', 'track': 1, 'time': 0, 'duration': 1, 'elements': [*both, soft]}]), 5)[0][0]
+        self.assertAlmostEqual(int(y[160, 45]), (180 + 16) / 2, delta=4)                              # no white shines through at the soft edge
+        self.assertEqual((int(y[160, 90]), int(y[20, 90])), (180, 16))
+        inner = {'type': 'composition', 'track': 1, 'time': 0, 'duration': 1, 'elements': both}
+        fade = {'type': 'composition', 'track': 1, 'time': 0, 'duration': 1, 'elements': [inner, {**SHAPE, 'track': 2, 'width': '50%', 'mask_mode': 'alpha'}],
+                'animations': [{'type': 'fade', 'time': 0, 'duration': 0.4}]}
+        a, b = self.frames(body([fade]), 6, 20)                                                       # half way, and there
+        self.assertEqual((int(b[0][160, 90]), int(b[0][160, 10])), (180, 16))
+        self.assertAlmostEqual(int(a[0][160, 90]), (180 + 16) / 2, delta=1)
+
     def test_a_mask_that_ends_early_lets_everything_through_afterwards(self):
         flat(self.flat, 180)
         group = {'type': 'composition', 'track': 1, 'time': 0, 'duration': 1,
                  'elements': [clip(1, 0, 1, source=FLAT), {**SHAPE, 'track': 2, 'time': 0, 'duration': 0.5, 'width': '50%', 'mask_mode': 'alpha'}]}
         a, b = self.frames(body([group]), 5, 20)
         self.assertEqual((int(a[0][160, 90]), int(a[0][160, 10]), int(b[0][160, 10])), (180, 16, 180))
+        group['elements'][1] = {'type': 'composition', 'track': 2, 'time': 0, 'duration': 1, 'mask_mode': 'alpha', 'elements': [{**SHAPE, 'track': 1, 'time': 0, 'duration': 0.5, 'width': '50%'}]}
+        a, b = self.frames(body([group]), 5, 20)                                                      # the mask lasts, but its only shape is gone
+        self.assertEqual((int(a[0][160, 90]), int(a[0][160, 10]), int(b[0][160, 90])), (180, 16, 16))
 
     def test_a_blurred_clip_turns_see_through_at_the_edges(self):
         flat(self.flat, 216)
@@ -182,6 +211,14 @@ class Film(unittest.TestCase):
         left = self.ink({**WORDS, 'font_size': '12 vmin', 'x_alignment': '0%'})
         self.assertAlmostEqual(left[0], 9, delta=3)
 
+    def test_a_quote_stands_without_kerning_in_the_font_of_the_subtitles(self):
+        """Creatomate's file of Plus Jakarta Sans has no pairs for it, ours has: L'appli and d'Amazon stood 1.9 px off."""
+        def given(family, pair):
+            wide = film.face(film.FONTS, family, '700', False).shape
+            return round(1000 * (wide(pair)[1] - sum(wide(c)[1] for c in pair)))
+        self.assertEqual([given('Plus Jakarta Sans', p) for p in ("L'", "'A", 'r.', '\u00bfY')], [0, 0, -40, -127])
+        self.assertEqual([given('Montserrat', p) for p in ("'A", "D'")], [-42, -17])
+
     def test_the_largest_size_whose_lines_fit_is_taken(self):
         e = {**WORDS, 'text': 'ONE TWO THREE FOUR', 'font_size_maximum': '40 vmin', 'track': 1}
         B = film.Frame(W, H)
@@ -193,6 +230,36 @@ class Film(unittest.TestCase):
             self.assertGreater(bigger, size * 1.05)
         self.assertEqual(film.layout(film.words_of(film.runs('ONE', e)), {**e, 'width': '90%', 'height': '90%'}, B)[0] <= 72, True)
 
+    def test_a_line_less_is_taken_unless_it_costs_a_tenth_of_the_size(self):
+        """How 20 texts stood in finished files whose box takes them in n lines and, a little larger, in n + 1."""
+        e, B = {**WORDS, 'text': 'ONE TWO THREE FOUR', 'line_height': '112%'}, film.Frame(W, H)
+        words = film.words_of(film.runs(e['text'], e))
+        wide, tall = film.width(words[0]), 1.12 + 0.968 + 0.251                                        # the whole text as one line, two lines of it
+        for one, two, most, size, n in ((8, 8.6, 30, 8, 1), (8, 8.8, 30, 8, 1), (8, 9, 30, 9, 2), (8, 10, 30, 10, 2), (8, 10, 8.2, 8.2, 2), (8, 7, 30, 8, 1)):
+            box = {'width': f'{one * wide / W * 100}%', 'height': f'{two * tall / H * 100}%', 'font_size_minimum': '1 vmin', 'font_size_maximum': f'{most / 1.8} vmin'}
+            got, lines, *_ = film.layout(words, {**e, **box}, B)
+            self.assertEqual(len(lines), n, (one, two, most, got))
+            self.assertAlmostEqual(got, size, delta=0.02)
+        for over, n in ((0.004, 1), (0.0105, 2)):                                                      # a word a little over the edge: it stays, and the text is that much smaller
+            box = {'width': f'{8 / (1 + over) * wide / W * 100}%', 'height': '50%', 'font_size_minimum': '1 vmin', 'font_size_maximum': f'{8 / 1.8} vmin'}
+            got, lines, *_ = film.layout(words, {**e, **box}, B)
+            self.assertEqual((len(lines), round(got, 2)), (n, round(8 / (1 + over), 2) if n == 1 else 8), over)
+
+    def test_a_plate_has_steps_where_the_lines_differ_much(self):
+        covers = lambda rows, *pts: [film.plate(rows, 4, 10).contains(x, y) for x, y in pts]
+        below = [(0, 0, 100, 20), (40, 16, 60, 40)]                                                   # the wide line's plate ends where it ends by itself: at 20, not at 16
+        self.assertEqual(covers(below, (20, 18), (20, 22), (50, 30), (80, 18), (80, 22)), [True, False, True, True, False])
+        self.assertEqual(covers(below, (0.5, 0.5), (0.5, 10), (39.5, 20.5), (36, 24), (40.5, 39.5)), [False, True, True, False, False])      # the corners are round, inside too
+        above = [(40, 0, 60, 20), (0, 16, 100, 40)]
+        self.assertEqual(covers(above, (20, 18), (20, 14), (50, 5)), [True, False, True])
+        self.assertEqual(covers([(0, 0, 100, 20), (5, 16, 95, 40), (12, 36, 88, 60)], (2, 30), (2, 50), (98, 50)), [True] * 3)                # nearly as wide: one edge
+        e = {**WORDS, 'text': 'HAMBURG\nI\nHAMBUR', 'height': '40%', 'font_size': '12 vmin', 'line_height': '112%', 'fill_color': '#000000', 'background_color': '#ffffff',
+             'background_x_padding': '30%', 'background_y_padding': '15%', 'background_border_radius': '10%', 'track': 1}
+        y = self.frames(body([e]), 0)[0][0] > 128
+        rows = [np.flatnonzero(y[160 + d]) for d in (-24, 0, 24)]                                      # a row through the middle of each line
+        wide = [r[-1] - r[0] for r in rows]
+        self.assertTrue(wide[0] > 4 * wide[1] and wide[2] > 4 * wide[1] and wide[0] > wide[2], wide)
+
     def test_marks_a_plate_an_outline_and_a_shadow(self):
         plain = self.ink(WORDS)
         self.assertIsNone(self.ink({**WORDS, 'text': '[color #000000]HAMBURG[/color]'}))
@@ -203,17 +270,37 @@ class Film(unittest.TestCase):
         self.assertEqual(self.ink({**WORDS, 'text': 'hamburg', 'text_transform': 'uppercase'}), plain)
         plate = self.ink({**WORDS, 'fill_color': '#000000', 'background_color': '#ffffff', 'background_x_padding': '25%', 'background_y_padding': '10%'})
         self.assertTrue(plate[0] < plain[0] - 3 and plate[1] > plain[1] + 3 and plate[2] < plain[2] and plate[3] > plain[3], (plain, plate))
+        self.plate_in_its_box()
         edge = self.ink({**WORDS, 'fill_color': '#000000', 'stroke_color': '#ffffff', 'stroke_width': 4})
         self.assertTrue(all(abs(abs(a - b) - 2) <= 1 for a, b in zip(edge, plain)), (plain, edge))     # half of the outline lies outside the letters
         cast = self.ink({**WORDS, 'fill_color': '#000000', 'shadow_color': '#ffffff', 'shadow_y': 30})
         self.assertAlmostEqual(cast[3] - plain[3], 30, delta=1)
 
+    def plate_in_its_box(self):
+        """The padding of a plate lies inside the text's box: measured on six plates of two finished videos, letters and edges within 0.03 px."""
+        size, high = 21.6, 0.968 + 0.251                                                               # what this face takes above and below its baseline
+        e = {**WORDS, 'font_size': '12 vmin', 'x_alignment': '0%', 'line_height': '100%', 'fill_color': '#000000', 'background_color': '#ffffff'}
+        x0, _, y0, y1 = self.ink({**e, 'background_x_padding': '50%', 'background_y_padding': '10%', 'background_border_radius': 0})
+        self.assertAlmostEqual(x0, 9, delta=1)                                                        # the box begins at 9, the plate too
+        self.assertAlmostEqual(y1 - y0 + 1, (high + 0.2) * size, delta=1.5)
+        letters = self.ink({**e, 'fill_color': '#ffffff', 'background_color': '#000000', 'background_x_padding': '50%', 'background_y_padding': '10%'})
+        self.assertAlmostEqual(letters[0] - self.ink({**e, 'fill_color': '#ffffff', 'background_color': None})[0], size / 2, delta=1)
+        tight = {**WORDS, 'width': '50%', 'height': '30%', 'font_size_maximum': '40 vmin', 'track': 1, 'background_color': '#ffffff', 'background_x_padding': '30%', 'background_y_padding': '15%'}
+        for w, h in ((50, 30), (90, 5)):
+            e = {**tight, 'width': f'{w}%', 'height': f'{h}%'}
+            got, lines, _, bw, bh = film.layout(film.words_of(film.runs(e['text'], e)), e, film.Frame(W, H))
+            wide, tall = film.width(lines[0]) * got + 0.6 * got, (high + 0.3) * got
+            self.assertTrue(wide <= bw + 0.02 and tall <= bh + 0.02 and (wide > bw - 0.1 or tall > bh - 0.1), (w, h, got, wide, bw, tall, bh))
+
     def test_a_transcript_is_shown_page_by_page(self):
         said = [{'value': v, 'time': t, 'duration': 0.1, 'sentence': s} for v, t, s in (('one', 0.1, 0), ('two', 0.2, 0), ('three', 0.3, 0), ('four.', 0.4, 0), ('Five', 0.6, 1))]
         e = {**WORDS, 'transcript_source': said, 'transcript_effect': 'color', 'transcript_color': '#ffffff', 'transcript_maximum_length': 7}
         del e['text']
-        self.assertEqual(film.pages(e, 1), [(0.1, 0.3, 'one two'), (0.3, 0.4, 'three'), (0.4, 0.6, 'four.'), (0.6, 0.7, 'Five')])
+        self.assertEqual(film.pages(e, 1), [(0.1, 0.3, 'one two'), (0.3, 0.6, 'three four.'), (0.6, 0.7, 'Five')])
         self.assertEqual([bool(self.ink({**e, 'time': 0, 'duration': 1}, k=k)) for k in (0, 2, 3, 20, 21, 25)], [False, False, True, True, False, False])
+        said = [{'value': v, 'time': n, 'duration': 1, 'sentence': 0} for n, v in enumerate(('la', 'petite', 'maison', '?'))]
+        paged = lambda most: [x[2] for x in film.pages({**e, 'transcript_source': said, 'transcript_maximum_length': most}, 4)]        # as in 4,245 sentences of finished files
+        self.assertEqual([paged(n) for n in (17, 16, 10, 9)], [['la petite maison ?'], ['la petite maison', '?'], ['la petite maison', '?'], ['la petite', 'maison ?']])
 
     def test_words_that_jump(self):
         e = {**WORDS, 'x': [{'time': 0, 'value': '40%'}, {'time': 0.499, 'value': '40%'}, {'time': 0.5, 'value': '60%'}]}
@@ -242,10 +329,7 @@ class Film(unittest.TestCase):
             wrong.append(body([ok, {**shape, **k}]))
         wrong += [body([{**shape, 'mask_mode': 'alpha', 'track': 1}, words]),                          # a layer over a mask
                   body([{'type': 'composition', 'track': 1, 'elements': [{**words, 'mask_mode': 'alpha'}, ok]}]),
-                  body([{'type': 'composition', 'track': 1, 'elements': [ok, words], 'animations': [{'type': 'fade', 'time': 0, 'duration': 0.5}]}]),
                   body([ok, {'type': 'audio', 'track': 9, 'source': URL, 'time': 0, 'duration': 1, 'audio_fade_in': 'x'}])]
-        half = [{**ok, 'duration': 0.5}, {**words, 'time': 0.5, 'duration': 0.5}]                      # a group may fade while it shows one thing at a time
-        plan(body([{'type': 'composition', 'track': 1, 'elements': half, 'animations': [{'type': 'fade', 'time': 0, 'duration': 0.5}]}]))
         for b in wrong:
             with self.assertRaises(media_job.audiomix.Refused, msg=str(b)[:300]):
                 plan(b)

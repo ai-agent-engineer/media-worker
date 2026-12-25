@@ -12,14 +12,17 @@ mark in a text, a font, a letter the font lacks) is refused before anything is d
 
 What the words of a body mean, read off 27 finished videos Creatomate had made (43,633 frames compared, mean SSIM 0.985-0.992 a video):
 time     Frame k is the picture at T = k / rate, rounded to a millisecond. An element is on it while 0 <= T - time < duration.
-video    shows its source from trim_start on: the first frame at or after the moment, as in stills.py; at another speed than 100 % the one before that. It fills the
-         frame (fit cover), or a box on even pixels (fit fill). blur is the sigma of a Gaussian; near the frame's edges a blurred clip turns see-through. color_overlay
-         lies over it. Its sound is not used.
-mask     mask_mode alpha on the highest track of a composition: what lies below it there shows where the mask is opaque.
-fade     The opacity goes slowly, fast, slowly: 2 p^2, then 1 - 2 (1 - p)^2.
-text     Outlines without hinting. Kerning is on, also against a space; the line is centred by its width without that last one. No ligatures. The size is the largest
-         between font_size_minimum and _maximum whose lines fit the box. A block is as high as its lines, the first and last letters included. Outlined words are drawn
-         letter by letter (shadow, outline, letter), the outline with round corners. A shadow is a Gaussian of half its blur, of 0.7 of it under an outline.
+video    shows its source from trim_start on: the first frame at or after the moment, as in stills.py; at another speed than 100 % see wanted(). It fills the frame
+         (fit cover), or a box on even pixels (fit fill). blur is the sigma of a Gaussian; near the frame's edges a blurred clip turns see-through. color_overlay lies
+         over it. Its sound is not used.
+mask     mask_mode alpha on the highest track of a composition: what lies below it there is put together first, then shows where the mask is opaque. A mask that has no
+         shape at the moment hides everything (Creatomate shows everything then: a whole screen came out blurred for 4 s).
+fade     The opacity goes slowly, fast, slowly: 2 p^2, then 1 - 2 (1 - p)^2. A composition fades as one picture.
+text     Outlines without hinting. Kerning is on, also against a space; the line is centred by its width without that last one. No ligatures. A text that fits its box
+         at font_size_maximum stands so (a word may go over the edge by NEARLY of the width); else its lines are broken anew a little smaller and grow until they fill the box, see layout(). A block is as high as its
+         lines, the first and last letters included; its plate (background_*) goes round that, see plate(), and with its padding it lies inside the box too: the
+         letters of a line on the left begin one padding further in. Outlined words are drawn letter by letter (shadow, outline, letter), the outline with round
+         corners. A shadow is a Gaussian of half its blur, of 0.7 of it under an outline.
 colours  Everything is mixed in YUV 4:2:0 by the matrix of BT.601, so a pixel no layer touches is the source's own. A source that says bt709 is brought to bt601, one
          that says nothing is taken as it is, and the file says nothing, like Creatomate's.
 sound    The body's audio elements, mixed by audiomix.py.
@@ -50,6 +53,9 @@ LOW = 0.97
 AHEAD = 90                          # frames a reader decodes to get to the one it is asked for; further on a new one is quicker
 SHADOW, SHADOW_EDGE = 0.5, 0.7      # sigma of a shadow / its blur: under plain letters and shapes, under outlined letters
 SOFT = 8                            # a wide blur is computed at 1/8 size
+UNKERNED = {'Plus Jakarta Sans': '\'"'}    # marks Creatomate sets without kerning in this font, though our file of it has pairs for them (L' and 'A: 1.9 px, every such line)
+NEARLY = 0.005                      # a word still stands on its line if it goes over the edge by this share of the text's width: 0.4 % did, 1.05 % did not
+ALIGNED = 0.2                       # ends of neighbouring lines nearer to each other than this share of the text's width share one edge of the plate
 
 ANY = {'name', 'type', 'track', 'time', 'duration'}
 BOX = {'x', 'y', 'width', 'height'}
@@ -82,8 +88,8 @@ def number(x, what, lo=0.0, hi=7200.0):
 
 class Frame:
     """The frame of the film, and what a length of the body is on it."""
-    def __init__(self, w, h):
-        self.w, self.h = w, h
+    def __init__(self, w, h, fps=30):
+        self.w, self.h, self.fps = w, h, fps
         self.unit = {None: 1, 'px': 1, 'vmin': min(w, h) / 100, 'vmax': max(w, h) / 100, 'vw': w / 100, 'vh': h / 100}
 
     def px(self, v, full, default=0.0):
@@ -158,8 +164,8 @@ def check(els, total, where='', depth=0):
 # ── words ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 class Face:
     """One font file. HarfBuzz places its letters, Skia gives their outlines, both for a size of 1."""
-    def __init__(self, path):
-        self.hb = hb.Font(hb.Face(hb.Blob.from_file_path(path)))
+    def __init__(self, path, alone=''):
+        self.hb, self.alone = hb.Font(hb.Face(hb.Blob.from_file_path(path))), alone
         self.em = self.hb.face.upem
         self.font = skia.Font(skia.Typeface.MakeFromFile(path), 1000)
         self.font.setSubpixel(True); self.font.setHinting(skia.FontHinting.kNone)
@@ -171,7 +177,8 @@ class Face:
         """([(glyph, x, y)], width, what letters before a space gave away to it): letters are placed with that kerning, the line is measured without it (read off
         three headlines: 0.2, 0.7 and 1.2 px)."""
         if txt not in self.known:
-            b = hb.Buffer(); b.add_str(txt); b.guess_segment_properties(); hb.shape(self.hb, b, {'liga': False})
+            b = hb.Buffer(); b.add_str(txt); b.guess_segment_properties()
+            hb.shape(self.hb, b, {'liga': False, 'kern': [(i, i + 1, False) for i, c in enumerate(txt) if c in self.alone] or True})
             if any(g.codepoint == 0 for g in b.glyph_infos):
                 raise Refused(f'a letter the font lacks: {txt[:40]!r}')
             out, x, free = [], 0, 0
@@ -195,7 +202,7 @@ def face(root, family, weight, italic):
     got = [p for p in glob.glob(os.path.join(root, family.lower().replace(' ', '-'), f'{family.replace(" ", "")}_{weight}*.ttf')) if p.endswith('_Italic.ttf') == italic]
     if len(got) != 1:
         raise Refused(f'the font {family} {weight}{" italic" if italic else ""} is not here')
-    return Face(got[0])
+    return Face(got[0], UNKERNED.get(family, ''))
 
 
 def face_of(e, italic=None):
@@ -262,8 +269,15 @@ def wrap(words, w):
     return lines + [cur]
 
 
+def padding(e, B, size):
+    """How far a text's plate goes beyond its letters, sideways and up and down: it lies inside the text's box."""
+    return tuple(B.px(e.get(f'background_{k}_padding'), size) if e.get('background_color') else 0.0 for k in 'xy')
+
+
 def layout(paras, e, B):
-    """The largest size whose lines fit the box -> (size, lines, the height of a line, the box)."""
+    """The size and the lines of a text -> (size, lines, the height of a line, the box). The lines are broken at the largest size, where a word may go NEARLY over the
+    edge: as high as the box or less, they stay so. Otherwise they are broken at 0.9 of the largest size that fits: a line less is taken unless the letters lose a
+    tenth by it. The letters are then as large as these lines, with their plate, find room for."""
     w, h, vmin = B.px(e.get('width'), B.w, B.w), B.px(e.get('height'), B.h, B.h), B.unit['vmin']
     lo, hi = B.px(e.get('font_size_minimum'), vmin, vmin), B.px(e.get('font_size_maximum'), vmin, 100 * vmin)
     if e.get('font_size') is not None:
@@ -271,19 +285,23 @@ def layout(paras, e, B):
     if not 1 <= lo <= hi <= 4000:
         raise Refused(f'{name(e)}: a letter size of {lo:.1f} to {hi:.1f} px')
     high, fc = B.px(e.get('line_height', '115%'), 1), face_of(e)
-    tall = fc.asc + fc.desc
+    (x0, y0), (x1, y1) = padding(e, B, 0), padding(e, B, 1)
 
-    def at(size):
-        lines = [x for p in paras for x in wrap(p, (w + 0.01) / size)]
-        return ((len(lines) - 1) * high + max(high, tall)) * size <= h + 0.01 and all(width(x) * size <= w + 0.01 for x in lines), lines
-    ok, lines = at(hi)
-    size = hi
-    if not ok:
+    def broken(size, over=0.0):
+        return [x for p in paras for x in wrap(p, (w * (1 + over) - 2 * padding(e, B, size)[0] + 0.01) / size)]
+
+    def room(lines):
+        """The largest size at which these lines are not too high, and not too wide."""
+        tall = (len(lines) - 1) * high + max(high, fc.asc + fc.desc)
+        return (h - 2 * y0 + 0.01) / (tall + 2 * (y1 - y0)), (w - 2 * x0 + 0.01) / max(1e-6, max(map(width, lines)) + 2 * (x1 - x0))
+    lines = broken(hi, NEARLY)
+    if room(lines)[0] < hi:
         size, top = lo, hi
         for _ in range(22):
             m = (size + top) / 2
-            size, top = (m, top) if at(m)[0] else (size, m)
-        lines = at(size)[1]
+            size, top = (m, top) if min(room(broken(m))) >= m else (size, m)
+        lines = broken(max(lo, 0.9 * size))
+    size = max(lo, min(hi, *room(lines)))
     return size, lines, high * size, w, h
 
 
@@ -308,25 +326,55 @@ def soft(paint, sigma):
     return paint
 
 
+def plate(rows, r, near):
+    """The outline of the plate behind lines of text, `rows` = what each line covers. Edges of neighbours less than `near` apart stand in one line, the outer one;
+    else the plate has a step there, where the wider line ends. Every corner is round, the inner ones too."""
+    def edge(k, outer):
+        run, out = [rows[0][k]], []
+        for a, b in zip(rows, rows[1:] + [None]):
+            if b is None or abs(b[k] - a[k]) >= near:
+                out += [outer(run)] * len(run)
+                run = []
+            if b:
+                run.append(b[k])
+        return out
+    left, right = edge(0, min), edge(2, max)
+
+    def side(xs, wider):
+        """From the top to the bottom, corner by corner."""
+        pts = [(xs[0], rows[0][1])]
+        for i in range(len(rows) - 1):
+            if xs[i] != xs[i + 1]:
+                y = rows[i][3] if wider(xs[i], xs[i + 1]) else rows[i + 1][1]
+                pts += [(xs[i], y), (xs[i + 1], y)]
+        return pts + [(xs[-1], rows[-1][3])]
+    pts = side(right, lambda a, b: a > b) + side(left, lambda a, b: a < b)[::-1]
+    path = skia.Path()
+    path.moveTo((left[0] + right[0]) / 2, rows[0][1])
+    for i, p in enumerate(pts):
+        a, b = pts[i - 1], pts[(i + 1) % len(pts)]
+        short = min(abs(p[0] - q[0]) + abs(p[1] - q[1]) for q in (a, b)) / 2
+        path.arcTo(*p, *b, min(r, short))
+    path.close()
+    return path
+
+
 def draw_text(c, e, B):
     size, lines, L, w, h = layout(words_of(runs(e['text'], e)), e, B)
     x, y = B.px(e.get('x', '50%'), B.w) - w * B.px(e.get('x_anchor', '50%'), 1), B.px(e.get('y', '50%'), B.h) - h * B.px(e.get('y_anchor', '50%'), 1)
     ax, ay, fc = B.px(e.get('x_alignment', '0%'), 1), B.px(e.get('y_alignment', '0%'), 1), face_of(e)
-    asc, desc = fc.asc * size, fc.desc * size
+    asc, desc, (px, py) = fc.asc * size, fc.desc * size, padding(e, B, size)
     tall = (len(lines) - 1) * L + max(L, asc + desc)
-    top = y + (h - tall) * ay
+    top = y + py + (h - 2 * py - tall) * ay
     glyphs, ends = [], []
     for i, line in enumerate(lines):
         lw = width(line) * size
-        x0 = x + (w - lw) * ax
+        x0 = x + px + (w - 2 * px - lw) * ax
         glyphs += letters(line, size, x0, top + max(0.0, (L - asc - desc) / 2) + asc + i * L)
         ends.append((x0, x0 + lw))
-    if e.get('background_color'):                           # one plate for the whole block, as wide as its longest line
-        px, py, r = (B.px(e.get('background_' + k), size) for k in ('x_padding', 'y_padding', 'border_radius'))
-        mid, half = top + tall / 2, len(lines) * L / 2 + py
-        plate = skia.Path()
-        plate.addRoundRect(skia.Rect.MakeLTRB(min(a for a, _ in ends) - px, mid - half, max(b for _, b in ends) + px, mid + half), r, r)
-        c.drawPath(plate, skia.Paint(AntiAlias=True, Color=paint_of(e['background_color'])))
+    if e.get('background_color'):
+        rows = [(a - px, top + i * L - py, b + px, top + i * L + max(L, asc + desc) + py) for i, (a, b) in enumerate(ends)]
+        c.drawPath(plate(rows, B.px(e.get('background_border_radius'), size), ALIGNED * w), skia.Paint(AntiAlias=True, Color=paint_of(e['background_color'])))
     edge = B.px(e.get('stroke_width'), 1)
     ink = skia.Paint(AntiAlias=True, Color=paint_of(e.get('stroke_color') or '#000'), Style=skia.Paint.kStroke_Style, StrokeWidth=edge, StrokeJoin=skia.Paint.kRound_Join)
     cast = None
@@ -354,8 +402,8 @@ def draw_text(c, e, B):
 
 
 def pages(e, d):
-    """What a text shows when: [(from, to, text)]. A transcript is shown page by page: at most transcript_maximum_length letters and digits (spaces and marks do not
-    count), never across a sentence."""
+    """What a text shows when: [(from, to, text)]. A transcript is shown page by page: a page takes words of its sentence as long as it is shorter than
+    transcript_maximum_length, spaces counted. So its last word may go over the limit, and a word (or a mark) after that stands on a page of its own."""
     said = e.get('transcript_source')
     if said is None:
         if not isinstance(e.get('text'), str):
@@ -370,7 +418,7 @@ def pages(e, d):
         if not isinstance(w, dict) or not isinstance(w.get('value'), str):
             raise Refused(f'{name(e)}: a word of the transcript')
         number(w.get('time'), name(e) + ' word'); number(w.get('duration'), name(e) + ' word')
-        if cur and (w.get('sentence') != cur[-1].get('sentence') or sum(c.isalnum() for x in (*cur, w) for c in x['value']) > most):
+        if cur and (w.get('sentence') != cur[-1].get('sentence') or len(' '.join(x['value'] for x in cur)) >= most):
             out.append(cur); cur = []
         cur.append(w)
     out += [cur] if cur else []
@@ -446,23 +494,40 @@ def half(m):
 
 
 class Mask:
-    """What a mask, and the masks around it, let through: 0-1 for every pixel."""
-    def __init__(self, B, strokes, around):
-        self.B, self.strokes, self.around = B, strokes, around
+    """What a mask lets through: 0-1 for every pixel."""
+    def __init__(self, B, strokes):
+        self.B, self.strokes = B, strokes
 
     def alpha(self):
-        a = pixels(self.B, self.strokes)[..., 3].astype(np.float32) / 255
-        return a if self.around is None else a * self.around.alpha()
+        return pixels(self.B, self.strokes)[..., 3].astype(np.float32) / 255
+
+
+def through(masks):
+    """What several masks let through together, None = everything."""
+    return functools.reduce(np.multiply, [m.alpha() for m in masks]) if masks else None
+
+
+class Within:
+    """The box that masks lie in: enough for a layer that is drawn whole, before they are laid on the group it is in."""
+    def __init__(self, masks):
+        self.masks = masks
+
+    def alpha(self):
+        a = through(self.masks)
+        b, a[:] = bounds(a > 0.002), 0
+        if b is not None:
+            a[b[0]:b[1], b[2]:b[3]] = 1
+        return a
 
 
 class Still:
     """A drawing as three planes and what of the frame shows through: out = colour + frame x (1 - alpha)."""
     covers = False
 
-    def __init__(self, B, strokes, mask):
-        rgba = pixels(B, strokes)
-        if mask is not None:
-            rgba = (rgba * mask.alpha()[..., None] + .5).astype(np.uint8)
+    def __init__(self, B, strokes, masks):
+        rgba, alpha = pixels(B, strokes), through(masks)
+        if alpha is not None:
+            rgba = (rgba * alpha[..., None] + .5).astype(np.uint8)
         self.bb = bounds(rgba[..., 3])
         if self.bb is None:
             return
@@ -502,11 +567,11 @@ def box_of(e, B):
 
 class Clip:
     """A video laid over the frame: whole, in a box, through a mask, blurred, tinted, faded. Only the box where it shows is computed."""
-    def __init__(self, B, e, box, mask):
+    def __init__(self, B, e, box, masks):
         W, H = B.w, B.h
         self.sigma, self.box = B.px(e.get('blur'), 1), box
         self.over = yuv(e['color_overlay']) if e.get('color_overlay') else None
-        alpha = mask.alpha() if mask is not None else None
+        alpha = through(masks)
         if box:
             a = np.zeros((H, W), np.float32); a[box[0]:box[1], box[2]:box[3]] = 1
             alpha = a if alpha is None else alpha * a
@@ -573,25 +638,61 @@ class Clip:
 
 
 # ── the film, laid flat ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+def strength(fades, T):
+    """How far something with these fades has come at the moment T, 0-1."""
+    out = 1.0
+    for at, d, up in fades:
+        p = min(1.0, max(0.0, (T - at) / d if up else (at - T) / d))
+        out *= 2 * p * p if p < .5 else 1 - 2 * (1 - p) ** 2
+    return out
+
+
+class Group:
+    """Layers that show at the same time under one mask or one fade: drawn whole, then mixed with what was there before them, so none shines through another."""
+    def __init__(self, fades, masks, t1):
+        self.fades, self.masks, self.t1, self.made = fades, masks, t1, None
+
+    def look(self):
+        """-> (where the masks let anything through, how much of it: a plane each)"""
+        if self.made is None:
+            a = through(self.masks)
+            bb = None if a is None else bounds(a > 0.002)
+            self.made = bb, None if bb is None else Clip.weights(a, bb)
+        return self.made
+
+    def mix(self, fr, k, draw):
+        """The group laid over the frame; draw(frame) lays its layers there."""
+        bb, w = self.look()
+        if k <= 0 or self.masks and bb is None:
+            return fr
+        if not self.masks and k >= 1:
+            return draw(fr)
+        cut = [tuple(slice(bb[n] // s, bb[n + 1] // s) for n in (0, 2)) if bb else (slice(None),) * 2 for s in (1, 2, 2)]
+        before = [p[c].copy() for p, c in zip(fr, cut)]
+        fr = draw(fr)
+        for i, (p, c, old) in enumerate(zip(fr, cut, before)):
+            now = np.ascontiguousarray(p[c])
+            p[c] = cv2.blendLinear(now, old, w[i] * k, 1 - w[i] * k) if w else cv2.addWeighted(now, k, old, 1 - k, 0)
+        return fr
+
+
 class Layer:
-    """One clip or drawing from t0 to t1 (s of the film), with the fades of itself and of the groups around it. `make` gives its pixels when they are needed."""
+    """One clip or drawing from t0 to t1 (s of the film): its own fades and masks, and from the outside in the groups it is mixed with. `make` gives its pixels when they
+    are needed."""
     def __init__(self, t0, t1, fades, make, clip=None):
-        self.t0, self.t1, self.fades, self.make, self.clip, self.made = t0, t1, fades, make, clip, None
+        self.t0, self.t1, self.fades, self.make, self.clip, self.masks, self.groups, self.made = t0, t1, fades, make, clip, [], [], None
 
     def live(self, T):
         return T - self.t0 >= -1e-9 and T - self.t1 < -1e-9
 
     def look(self):
         if self.made is None:
-            self.made = self.make()
+            self.made = self.make(self.masks)
         return self.made
 
-    def k(self, T):
-        out = 1.0
-        for at, d, up in self.fades:
-            p = min(1.0, max(0.0, (T - at) / d if up else (at - T) / d))
-            out *= 2 * p * p if p < .5 else 1 - 2 * (1 - p) ** 2
-        return out
+    def hides(self, T):
+        """Is nothing of what lies below it to be seen?"""
+        return bool(self.clip) and not any(g.masks for g in self.groups) and min(strength(f, T) for f in (self.fades, *(g.fades for g in self.groups))) >= 1 and self.look().covers
 
 
 def fades(e, t, d):
@@ -616,9 +717,25 @@ def stands(e, d):
     return out
 
 
-def lay(els, w0, w1, shift, total, mask, fd, out, B):
-    """The elements of one group as layers in drawing order; its mask and its fades go down to each of them. w0..w1 = the time it is seen in, shift = when the group
-    itself begins, total = how long it lasts."""
+def under(sub, fd, masks):
+    """Layers under the same fades and masks: laid on each of them when only one shows at a time, on all as a Group when some show together."""
+    if not sub or not fd and not masks:
+        return sub
+    far = [max(y.t1 for y in sub if y.t0 <= x.t0 and y is not x) if any(y.t0 <= x.t0 and y is not x for y in sub) else -1.0 for x in sub]
+    if any(x.t0 < t - 1e-4 for x, t in zip(sub, far)):
+        group = Group(fd, masks, max(x.t1 for x in sub))
+        for x in sub:
+            x.groups.insert(0, group)
+            x.masks = x.masks + ([Within(masks)] if masks else [])
+    else:
+        for x in sub:
+            x.fades, x.masks = x.fades + fd, x.masks + masks
+    return sub
+
+
+def lay(els, w0, w1, shift, total, fd, B):
+    """The elements of one group -> layers in drawing order. w0..w1 = the time it is seen in, shift = when the group itself begins, total = how long it lasts, fd = its
+    fades. Its mask and its fades go down to layers that are shown one at a time; those that are shown together stay a Group."""
     span = lambda e: (shift + e.get('time', 0), e.get('duration', total - e.get('time', 0)))
     masks, rest = [e for e in els if e.get('mask_mode')], sorted((e for e in els if not e.get('mask_mode')), key=lambda e: e['track'])
     if masks and rest and min(m['track'] for m in masks) < rest[-1]['track']:
@@ -629,42 +746,40 @@ def lay(els, w0, w1, shift, total, mask, fd, out, B):
         cuts |= {t, t + d}
         for y in m.get('elements') or []:
             cuts |= {t + y.get('time', 0), t + y.get('time', 0) + y.get('duration', d)}
-    cuts = sorted(c for c in {round(c, 6) for c in cuts} if w0 - 1e-6 <= c <= w1 + 1e-6)
+    cuts, out = sorted(c for c in {round(c, 6) for c in cuts} if w0 - 1e-6 <= c <= w1 + 1e-6), []
     for a, b in zip(cuts, cuts[1:]):
         if b - a < 1e-4:
             continue
-        inside, mid = mask, (a + b) / 2
+        inside, mid, sub = [], (a + b) / 2, []
         for m in masks:
             t, d = span(m)
             if t <= mid < t + d:
                 held = [m] if m['type'] == 'shape' else [y for y in m.get('elements') or [] if t + y.get('time', 0) <= mid <= t + y.get('time', 0) + y.get('duration', d)]
                 if any(y['type'] != 'shape' for y in held):
                     raise Refused(f'{name(m)}: a mask of something else than shapes')
-                inside = Mask(B, drawing(B, draw_shape, held), inside)
-        shown = []
+                inside.append(Mask(B, drawing(B, draw_shape, held)))
         for e in rest:
             t, d = span(e)
-            t0, t1, f = max(a, t), min(b, t + d), fd + fades(e, t, d)
+            t0, t1, f = max(a, t), min(b, t + d), fades(e, t, d)
             if t1 - t0 < 1e-4:
                 continue
-            if fd and any(min(t1, z) - max(t0, y) > 1e-4 for y, z in shown):
-                raise Refused(f'{name(e)}: a fade over several layers')      # each would fade by itself, and the lower one shine through the upper one
-            shown.append((t0, t1))
             if e['type'] == 'composition':
-                lay(e['elements'], t0, t1, t, d, inside, f, out, B)
+                sub += lay(e['elements'], t0, t1, t, d, f, B)
             elif e['type'] == 'video':
                 speed, trim, box = B.px(e.get('speed', '100%'), 1), number(e.get('trim_start', 0), name(e) + ' trim_start'), box_of(e, B)
-                if not 0.1 <= speed <= 10 or number(e.get('trim_duration', d * speed), name(e) + ' trim_duration') < d * speed - 0.004:
-                    raise Refused(f'{name(e)}: speed or trim_duration')      # shown longer than its trimmed part: it would vanish on the way
+                if not 0.1 <= speed <= 10 or number(e.get('trim_duration', d * speed), name(e) + ' trim_duration') < (math.ceil(d * B.fps - 1e-6) - 1) / B.fps * speed - 1e-3:
+                    raise Refused(f'{name(e)}: speed or trim_duration')      # its last frame would lie beyond its trimmed part: it would vanish on the way
                 yuv(e.get('color_overlay') or '#000'), B.px(e.get('blur'), 1)
-                out.append(Layer(t0, t1, f, functools.partial(Clip, B, e, box, inside), (e['source'], t, trim, speed, box)))
+                sub.append(Layer(t0, t1, f, functools.partial(Clip, B, e, box), (e['source'], t, trim, speed, box)))
             else:
                 for p0, p1, txt in pages(e, d) if e['type'] == 'text' else [(0.0, d, None)]:
                     for q0, q1, now in stands(e, d):
                         r0, r1 = max(t0, t + max(p0, q0)), min(t1, t + min(p1, q1))
                         if r1 - r0 > 1e-4:
                             strokes = drawing(B, draw_text, [{**now, 'text': txt}]) if txt is not None else drawing(B, draw_shape, [now])
-                            out.append(Layer(r0, r1, f, functools.partial(Still, B, strokes, inside)))
+                            sub.append(Layer(r0, r1, f, functools.partial(Still, B, strokes)))
+        out += under(sub, fd, inside)
+    return out
 
 
 def plan(body):
@@ -674,8 +789,8 @@ def plan(body):
     keys = {'film', 'output_format', 'width', 'height', 'frame_rate', 'duration', 'elements'}
     if body.get('film') != 1 or isinstance(body.get('film'), bool) or set(body) - {'against'} != keys or body['output_format'] != 'mp4':
         raise Refused('film v1 as mp4 with ' + ', '.join(sorted(keys - {'film', 'output_format'})) + ' (against) expected')
-    B = Frame(whole(body['width'], 16, 2160, 'width'), whole(body['height'], 16, 3840, 'height'))
     fps, total = whole(body['frame_rate'], 10, 60, 'frame_rate'), number(body['duration'], 'duration', 0.1, MAX_SECONDS)
+    B = Frame(whole(body['width'], 16, 2160, 'width'), whole(body['height'], 16, 3840, 'height'), fps)
     if B.w % 2 or B.h % 2:
         raise Refused('width and height must be even')
     els = body['elements']
@@ -687,10 +802,10 @@ def plan(body):
             audiomix.plan({'duration': total, 'elements': audio})
         except audiomix.Refused as e:
             raise Refused(f'sound: {e}') from None
-    seen, layers = [e for e in els if e not in audio], []
+    seen = [e for e in els if e not in audio]
     try:
         check(seen, total)
-        lay(seen, 0.0, total, 0.0, total, None, [], layers, B)
+        layers = lay(seen, 0.0, total, 0.0, total, [], B)
     except (KeyError, TypeError, AttributeError, IndexError, ZeroDivisionError) as e:       # a body that is not built as one
         raise Refused(f'the body cannot be read: {type(e).__name__}') from None
     if not layers:
@@ -719,26 +834,30 @@ def source(files, src):
             'full': st.get('color_range') == 'pc', 'bt709': st.get('color_space') == 'bt709'}
 
 
-def at_or_after(ts, t):
+def at_or_after(ts, t, loose=5e-4):
     """The number of a clip's first frame at or after a moment (floored to the millisecond); None past the end."""
-    i = bisect.bisect_left(ts, math.floor(t * 1000 + 1e-6) / 1000 - 5e-4)
+    i = bisect.bisect_left(ts, math.floor(t * 1000 + 1e-6) / 1000 - loose)
     return i if i < len(ts) else None
 
 
 def wanted(clip, s, T, fps):
-    """Which frame of its source a clip shows at the moment T of the film, None past its end. The first one is found by trim_start, the others follow it at the film's
-    pace: `time` and T are both cut to a millisecond, so their difference is taken for the whole number of frames it means."""
+    """Which frame of its source a clip shows at the moment T of the film, None past its end. The first one is found by trim_start, strictly: 14.167 is past the frame of
+    14.16667 (four of four clips). The others follow it at the film's pace: `time` and T are both cut to a millisecond, so their difference is taken for the whole number
+    of frames it means. A clip at another speed is a strip of frames of its own: number n of it is the source's first frame at or after n steps of `speed` from the frame
+    that stood at trim_start, and n goes on only when a whole frame of the film has gone by since the clip began."""
     _, t, trim, speed, _ = clip
     ts, gone = s['ts'], (T - t) * fps
-    first, gone = at_or_after(ts, trim), (round(gone) if abs(gone - round(gone)) < 0.05 else gone) / fps
+    first = at_or_after(ts, trim, 1e-4)
     if first is None or gone <= 0:
         return first
-    i = at_or_after(ts, ts[first] + gone * speed)
     if speed == 1:
-        return i
-    if i is None:                                           # slowed down, the last frame stands until the next one would come
-        i = len(ts) if ts[first] + gone * speed < ts[-1] + 0.1 else None
-    return None if i is None else max(first, i - 1)
+        return at_or_after(ts, ts[first] + (round(gone) if abs(gone - round(gone)) < 0.05 else gone) / fps)
+    stood = first if first == 0 or ts[first] - trim < 1e-3 else first - 1
+    at = ts[stood] + math.floor(round(T * fps) - t * fps + 0.02) / fps * speed
+    i = at_or_after(ts, at)
+    if i is None and at < ts[-1] + 0.1:                     # the last frame stands until the next one would come
+        i = len(ts) - 1
+    return None if i is None else max(first, i)
 
 
 class Reader:
@@ -791,21 +910,33 @@ class Readers:
             r.close()
 
 
+def over(fr, live, T, deep, show):
+    """Layers laid over the frame in their order, those of a group together."""
+    i = 0
+    while i < len(live):
+        group = live[i].groups[deep] if len(live[i].groups) > deep else None
+        j = next((n for n in range(i + 1, len(live)) if group is None or len(live[n].groups) <= deep or live[n].groups[deep] is not group), len(live))
+        fr = show(fr, live[i]) if group is None else group.mix(fr, strength(group.fades, T), lambda f: over(f, live[i:j], T, deep + 1, show))
+        i = j
+    return fr
+
+
 def picture(p, srcs, readers, k):
     """Frame k of the film as three planes."""
     B, fps = p['B'], p['fps']
     T = round(k / fps, 3)
     live = [x for x in p['layers'] if x.live(T)]
-    first = next((i for i in range(len(live) - 1, -1, -1) if live[i].clip and live[i].k(T) >= 1 and live[i].look().covers), None)       # below it nothing is seen
+    first = next((i for i in range(len(live) - 1, -1, -1) if live[i].hides(T)), None)
     fr = [np.full((B.h, B.w), 16, np.uint8), *(np.full((B.h // 2, B.w // 2), 128, np.uint8) for _ in 'UV')] if first is None else None
-    for x in live[first or 0:]:
+
+    def show(fr, x):
         pic = None
         if x.clip:
             src, *_, box = x.clip
             s, (w, h) = srcs[src], (box[3] - box[2], box[1] - box[0]) if box else (B.w, B.h)
             pic = readers.get(src, s, wanted(x.clip, s, T, fps), w, h)
-        fr = x.look().put(fr, pic, x.k(T))
-    return fr
+        return x.look().put(fr, pic, strength(x.fades, T))
+    return over(fr, live[first or 0:], T, 0, show)
 
 
 def part(spec, i, base):
@@ -825,8 +956,9 @@ def part(spec, i, base):
             for x in picture(p, spec['sources'], readers, k):
                 enc.stdin.write(x.tobytes())
             for x in p['layers']:
-                if x.made is not None and x.t1 <= k / fps:
-                    x.made = None                           # its pixels are not needed any more
+                for y in (x, *x.groups):
+                    if y.made is not None and y.t1 <= k / fps:
+                        y.made = None                       # its pixels are not needed any more
     finally:
         readers.close()
         enc.stdin.close()
