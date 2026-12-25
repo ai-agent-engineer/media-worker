@@ -3,6 +3,7 @@
 What it takes was checked by eye on 101 titles of 73 real 9:16 videos (2026-12-25): 55 went clean, the others stand on people, streets and patterns and are
 left alone. These tests pin what that rests on: only the letters change, a thing beside them or reaching in from outside stays, and a ground that is not calm is refused."""
 import os, sys, tempfile, time, unittest
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -145,6 +146,19 @@ class Letters(unittest.TestCase):
         P = self.gone(head)
         at = slice(y1 + 16, y1 + 60), slice(700, 940)
         self.assertLess(np.abs(P[0][at].astype(np.int16) - planes(head)[0][at]).max(), 4)
+
+    def test_a_bottle_cap_that_comes_up_under_the_letters_keeps_its_top(self):
+        """It is as close to them as the edge of a letter that grew, but it goes on outside their place"""
+        with mock.patch(f'{__name__}.SCALE', 2.8):
+            text = 'ORDER NOW'
+            x0, _, _, y1 = box(text)
+            cap = cv2.rectangle(BLUR.copy(), (x0 + 100, y1 + 14), (x0 + 160, y1 + 140), (225, 225, 225), -1)
+            ground = lambda n: cap if 68 <= n <= 76 else BLUR          # no look at the title falls there
+            (t,), told = learn(lambda n: words(ground(n), text), [line(0, 3, box(text), text)], text)
+            P = planes(words(cap, text))
+        t.off(72, P)
+        at = slice(y1 + 23, y1 + 60), slice(x0 + 105, x0 + 155)
+        self.assertLess(np.abs(P[0][at].astype(np.int16) - planes(cap)[0][at]).max(), 4, told)
 
 
 class Judged(unittest.TestCase):

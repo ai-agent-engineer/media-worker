@@ -25,7 +25,7 @@ SIDE = 60               # pixels at 1080 round the words that are looked at
 ROOM = 0.45             # of a line's height: how far its outline, its shadow or its plate may reach outside the reader's box
 STEPS = (48, 24, 12, 7) # grey levels off the ground (colours count half as much again), from the first guess of it to the last
 GROW = 5                # pixels at 1080 round a letter that go with it: its soft edge and the encoder's ringing
-SELF = 12               # half pixels at 1080: a piece no further than this from its letters is their own edge. The words of an end card grow, and a frame is up to a tenth of the title's time
+SELF = 12               # half pixels at 1080: a piece no further than this from its letters, and not at the edge of their place, is their own edge. The words of an end card grow, and a frame is up to a tenth of the title's time
 #                         from the last look at it: the tips of the T and the Z, 8 to 9.6 off, stayed as two sparks on the last frames. A leaf reaches 12 to 22
 MINE = 0.8              # what stands out is the title's when at least this share of it lies where the words are: a leaf that only reaches in is another thing
 ROUND, BETWEEN = 9.5, 7.05     # the most a ground may be off its own slow course, in grey levels, right round the words (three fifths of the pixels: a thing may stand on one
@@ -245,7 +245,7 @@ class Title:
         if self.first <= n <= self.last:
             self.clean(self.cut(P), n)
 
-    def apart(self, paint, ink):
+    def apart(self, paint, ink, words):
         """A title that stands still: its letters where they always are. What has run together with them on this frame is a thing under them, and it stays, unless it is a part
         of the title: a plate, which every look at it found, a word that came later, where the reader read one and a look found it too, or the edge of a letter that grew (SELF)"""
         near = _grown(ink, GROW * self.k)
@@ -255,7 +255,8 @@ class Title:
         share = lambda m: np.bincount(isle[m], minlength=count) / size
         seen, late = np.mean([v[1] for v in self.looks], 0), [b for b in self.boxes if b[0] > self.looks[-1][0]]
         part = (share(seen >= 0.8) > 0.5) | (share(seen > 0) > 0.5) & (share(self.mask(self.boxes)) > 0.5) | (share(self.mask(late)) > 0.5)
-        part |= share(_grown(ink, SELF * self.k)) >= 1
+        inside = cv2.erode(words.astype(np.uint8), np.ones((5, 5), np.uint8), borderValue=1) > 0
+        part |= share(_grown(ink, SELF * self.k) & inside) >= 1
         thing = (share(_grown(near, 2)) > 0) & ~part
         thing[0] = False
         return ink | (paint & (near | ~_grown(thing[isle], 2)))
@@ -265,7 +266,7 @@ class Title:
         paint, other, light = self.letters(S, n)
         ink, still = self.ink(n) or (None, False)
         if still and self.edges(S, n) >= LIKE:
-            paint = self.apart(paint, ink)
+            paint = self.apart(paint, ink, self.place(n)[0])
         elif still and self.light(light, n) >= LIKE:                          # there, but blurred: a zoom begins
             paint = paint | ink
         elif ink is not None and not self.sure[0] <= n <= self.sure[1]:       # faint there, it may show in part only: its whole place goes
