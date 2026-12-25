@@ -20,7 +20,7 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
      or lines body ({lines: 1, source, bands} → the text lines in those rows, when and where, engine/lines.py, 2026-12-24)
      or lift body ({lift: 1, source, bands, keep} → the video without its captions on a see-through plate, engine/lift.py, 2026-12-24)
      or level body ({level: 1, source} → the video at -14 LUFS, its picture copied, engine/level.py, 2026-12-24)
-     or tiles body ({tiles: 1, source, fps, w, h, rows} → those frames of the video, very small, in one picture, engine/tiles.py, 2026-12-24)
+     or tiles body ({tiles: 1, source, fps, w, h, rows, sound?} → those frames of the video, very small, in one picture, engine/tiles.py, 2026-12-24)
      or grid body ({grid: 1, src, t, …} → a sheet of small grey cells, a png, engine/grid.py, 2026-12-24: all grids of a batch are
      drawn from one pass over each video)
      or cut body ({cut: 1, source, fps, width, height, video, audio, level?} → the video cut shorter, engine/cut.py, 2026-12-24)
@@ -36,7 +36,7 @@ The worker answers in the same object (the other keys of the field and of the jo
                     a lines item adds lines: {ok, n, rate, read, lines}; its out is that JSON
                     a lift item adds lift: {ok, pages, frames, plates, done, …} and lines as above; its out is a video only when lift.ok
                     a level item adds level: {ok, changed, from, to, peak, gain}; its out is a video only when changed is true
-                    a tiles item adds tiles: {ok, n, rows}, a cut item cut: {ok, frames, joins, worst, level?}, a join item join: {ok, frames,
+                    a tiles item adds tiles: {ok, n, rows, sound?}, a cut item cut: {ok, frames, joins, worst, level?}, a join item join: {ok, frames,
                     parts, worst, level?}: ok false → its out is that JSON
            refused  a body asks for something the engines do not do as Creatomate does: why (the caller renders it there);
                     a batch is refused whole, before anything is downloaded
