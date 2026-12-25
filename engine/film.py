@@ -34,18 +34,18 @@ the file of `against`: {ok, frames, mean, low, worst: [[frame, ssim], ...]}, low
 file is not what was drawn. The item's file is then that JSON."""
 import bisect, concurrent.futures, functools, glob, json, math, os, re, subprocess, sys, tempfile, time
 
-import cv2
 import numpy as np
 
 import audiomix
 from cut import QUIET, SMALL, WORST, decode, https, open_video, times, whole
 from stills import ENV, Refused
 
-try:
+try:                                # the runner of media.yml has numpy alone, and worker/media_job.py imports every engine there
+    import cv2
     import skia
     import uharfbuzz as hb
 except ImportError:
-    skia = hb = None
+    cv2 = skia = hb = None
 
 FONTS = os.environ.get('FILM_FONTS', '/opt/fonts/node_modules/@expo-google-fonts')      # complete files of the versions Creatomate draws with (farm/Dockerfile)
 MAX_SECONDS, MAX_ELEMENTS, MAX_DEPTH = 300, 4000, 4     # a job has 12 minutes, a second of video takes up to one
