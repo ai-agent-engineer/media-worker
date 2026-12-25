@@ -210,6 +210,7 @@ sys.path.insert(0, os.path.join(root, 'worker'))
 importlib.import_module(worker)
 """
 
+    @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, '.github', 'workflows')), 'the farm: one machine with every package, and no workflows on it')
     def test_every_worker_starts_with_what_its_workflow_installs(self):
         read, seen = lambda *p: open(os.path.join(ROOT, *p), encoding='utf-8').read(), []
         for path in sorted(glob.glob(os.path.join(ROOT, '.github', 'workflows', '*.yml'))):
