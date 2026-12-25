@@ -352,13 +352,17 @@ def run_batch(job, rec, a, W, res):
         run = os.environ.get('GITHUB_RUN_ID', 'local')
 
         def up(m):
-            k, path, mime, _ = m
-            return host(path, f'{a.job}-{a.key}-{str(k).replace("-", "m")}-{run}{os.path.splitext(path)[1]}', mime)
-
-        with concurrent.futures.ThreadPoolExecutor(6) as ex:
-            urls = list(ex.map(up, made))
+            k, path, mime, *more = m
+            return host(path, f'{a.job}-{a.key}-{str(k).replace("-", "m")}{"" if more else "-cards"}-{run}{os.path.splitext(path)[1]}', mime)
     else:
-        urls = [m[1] for m in made]
+        def up(m):
+            return m[1]
+    # a lift has a second file when words on an end card went: its link is `cards` in the lift's own numbers
+    both = [(k, r['cards'], mime) for k, _, mime, r in made if r.get('cards')]
+    with concurrent.futures.ThreadPoolExecutor(6) as ex:
+        urls = list(ex.map(up, [*made, *both]))
+    for (k, *_), u in zip(both, urls[len(made):]):
+        next(r for q, _, _, r in made if q == k)['lift']['cards'] = u
     keep = ('format', 'width', 'height', 'seconds', 'bytes', 'sha', 'heal', 'gaps', 'sweep', 'lines', 'lift', 'cut', 'join', 'film', 'tiles', 'level')
     res['outs'] = [{'k': k, 'out': u, **{x: r[x] for x in keep if x in r}} for (k, _, _, r), u in zip(made, urls)]
     res['renders'] = len(made)

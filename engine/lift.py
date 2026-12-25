@@ -10,7 +10,8 @@ strokes of the letters, and most of them stand elsewhere a caption earlier or la
     body = {"lift": 1, "source": URL, "bands": [[from, to, y0, y1], ...], "keep": [[from, to], ...]}        (bands as in lines.py: where captions stand;
            keep, optional = the seconds that stay as they are: shots the caller does not show from this file. Their captions are read all the same;
            print, optional = where the fine print stands, fineprint.py's asks: it goes off every frame in the same pass, kept shots too. With it bands may be [];
-           title, optional = where titles stand, title.py's asks: those on a calm ground go off in the same pass. With it bands may be [] as well)
+           title, optional = where titles stand, title.py's asks: those on a calm ground go off in the same pass. With it bands may be [] as well. An ask with
+           "card": 1 is of a shot the caller shows as it is, an end card: its words go off in a second file only, which is the first one but for them)
 The file is the video without those captions (H.264, no sound, same size, rate and number of frames; everything else is only encoded again).
 The answer has `lines` (lines.py's own answer: this item reads the bands first) and
     lift: {ok: true, pages, frames, plates: [{through, pages}], done: [[from, to, x0, x1, y0, y1, frames, missed, near], ...], opaque, unclear, dense, seconds, took}
@@ -21,6 +22,8 @@ the plate, so that too much would have to be painted: all three stay as they are
 {ok: false, why} = no caption to take off or it could not be done. print = fineprint.py's report, when it was asked, {lines: [], asked: [], why} when that
 failed or there was no time left for it: a line that came off is reason enough for a video. title = title.py's report in the same way, {asked: []} with a `why`
 when nothing could be tried: a title that came off is reason enough too. Without any of them there is no video and the caller goes on with its source.
+of, rate = how many frames the video has and how many a second. The second file is hosted beside the first and its link is `cards`; it is made only when there is a first one and
+such a title went.
 
 How: lines.py says which lines stand where and when. In three frames of each caption every straight line near its letters is tried as a side of the plate:
 the samples inside must be the same function of the samples outside, in brightness and in both colours (`proof`). The few functions that explain most
@@ -107,14 +110,14 @@ def plan(body):
         raise Refused(f'keep = at most {KEEPS} times [from, to] in seconds')
     if not isinstance(ask, list) or len(ask) > ASKS or not all(isinstance(q, dict) and set(q) == {'rows', 'times', 'text'} and isinstance(q['text'], str) and len(q['text']) <= 1500 and q['times'] and spans([q['rows']], 1) and spans(q['times'], KEEPS) for q in ask):
         raise Refused(f'print = at most {ASKS} times {{rows: [y0, y1], times: [[from, to], ...], text}}')
-    if not isinstance(titles, list) or len(titles) > TITLE_ASKS or not all(isinstance(q, dict) and set(q) == {'rows', 'times', 'shot', 'text'} and isinstance(q['text'], str) and len(q['text']) <= 1500
+    if not isinstance(titles, list) or len(titles) > TITLE_ASKS or not all(isinstance(q, dict) and set(q) - {'card'} == {'rows', 'times', 'shot', 'text'} and q.get('card', 1) == 1 and not isinstance(q.get('card'), bool) and isinstance(q['text'], str) and len(q['text']) <= 1500
                                                                            and q['times'] and spans([q['rows'], q['shot']], 2) and spans(q['times'], KEEPS) for q in titles):
-        raise Refused(f'title = at most {TITLE_ASKS} times {{rows: [y0, y1], times: [[from, to], ...], shot: [from, to], text}}')
+        raise Refused(f'title = at most {TITLE_ASKS} times {{rows: [y0, y1], times: [[from, to], ...], shot: [from, to], text, card: 1 or nothing}}')
     # a video with fine print or a title and no caption is asked with no bands: no caption is read then
     got = reading.plan({'lines': 1, 'source': body['source'], 'bands': body['bands'] or ([[0, 1, 0, 100]] if ask or titles else [])})
     return {**got, 'bands': got['bands'] if body['bands'] else [], 'keep': [[float(v) for v in q] for q in keep],
             'print': [{'rows': [float(v) for v in q['rows']], 'times': [[float(v) for v in t] for t in q['times']], 'text': q['text']} for q in ask],
-            'title': [{'rows': [float(v) for v in q['rows']], 'times': [[float(v) for v in t] for t in q['times']], 'shot': [float(v) for v in q['shot']], 'text': q['text']} for q in titles]}
+            'title': [{'rows': [float(v) for v in q['rows']], 'times': [[float(v) for v in t] for t in q['times']], 'shot': [float(v) for v in q['shot']], 'text': q['text'], **({'card': 1} if 'card' in q else {})} for q in titles]}
 
 
 # ── the captions ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1332,9 +1335,9 @@ def outline(plates, F, k, cv2):
     return max((n for n in range(1, far - 3) if len(seen[n]) > 300 and abs(np.median(seen[n]) - 1) > SHADE), default=0)
 
 
-def write(path, fmt, V, F, top, out, prints=(), threads=4, back=None):
-    """The video again with the rows of F in their place, but for the boxes of back {frame: [box, ...]}, and then without the lines of fine print and the titles.
-    -> frames written"""
+def write(path, fmt, V, F, top, out, prints=(), threads=4, back=None, cards=()):
+    """The video again with the rows of F in their place, but for the boxes of back {frame: [box, ...]}, and then without the lines of fine print and the titles;
+    and with cards, titles of shots that stay as they are, once more without them as well, beside out (`other_file`). -> frames written"""
     w, h, rows, n = V['w'], V['h'], F[0][0].shape[0] if F else 0, 0
 
     def done(n, b):
@@ -1346,27 +1349,42 @@ def write(path, fmt, V, F, top, out, prints=(), threads=4, back=None):
                 p[top // k:(top + rows) // k] = z
         for line in prints:
             line.off(n, P, V)
-        return b
+        if not any(t.first <= n <= t.last for t in cards):
+            return [b] * len(encs)
+        c = bytearray(b)
+        for t in cards:
+            t.off(n, planes(c, w, h), V)
+        return b, c
 
-    enc = subprocess.Popen(['ffmpeg', '-nostdin', '-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', V['pix'], '-s', f'{w}x{h}', '-r', V['rate'], '-i', '-',
-                            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(CRF), '-pix_fmt', V['pix'], *V['tags'], '-movflags', '+faststart', '-f', 'mp4', out],
-                           stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV)
+    encs = [subprocess.Popen(['ffmpeg', '-nostdin', '-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', V['pix'], '-s', f'{w}x{h}', '-r', V['rate'], '-i', '-',
+                              '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(CRF), '-pix_fmt', V['pix'], *V['tags'], '-movflags', '+faststart', '-f', 'mp4', o],
+                             stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV) for o in (out, *([other_file(out)] if cards else []))]
     try:
         with concurrent.futures.ThreadPoolExecutor(threads) as ex:
             wait = collections.deque()
+
+            def put():
+                for enc, b in zip(encs, wait.popleft().result()):
+                    enc.stdin.write(b)
             for b in frames(path, fmt, V):
                 wait.append(ex.submit(done, n, b))
                 n += 1
                 if len(wait) > 3 * threads:
-                    enc.stdin.write(wait.popleft().result())
+                    put()
             while wait:
-                enc.stdin.write(wait.popleft().result())
-        enc.stdin.close()
+                put()
+        for enc in encs:
+            enc.stdin.close()
     except BrokenPipeError:
         pass
-    if enc.wait(timeout=120):
+    if any([enc.wait(timeout=120) for enc in encs]):
         raise RuntimeError('ffmpeg could not write the video')
     return n
+
+
+def other_file(out):
+    """The second file's name"""
+    return out[:-4] + '.cards.mp4'
 
 
 def lift(path, fmt, lines, out, threads=4, keep=(), ask=(), until=math.inf, titles=()):
@@ -1375,17 +1393,19 @@ def lift(path, fmt, lines, out, threads=4, keep=(), ask=(), until=math.inf, titl
     until = when all must be done"""
     t0, V = time.time(), info(path, fmt)
     got, F, top = off(path, fmt, V, lines, threads, keep)
-    prints, told, back = [], {}, got.pop('back', None)
+    prints, cards, told, back = [], [], {}, got.pop('back', None)
     if ask:
         prints, told = _prints(path, fmt, V, ask, F, top, threads, until)
         got.setdefault('took', {})['print'] = round(time.time() - t0 - got['seconds'], 1)
     if titles:
         t, (gone, more) = time.time(), _titles(path, fmt, V, titles, F, top, until)
-        prints, told = [*prints, *gone], {**told, **more}
+        of = [bool(q.get('card')) for q, a in zip(titles, more['title']['asked']) if a['ok']]
+        prints, cards, told = [*prints, *(g for g, c in zip(gone, of) if not c)], [g for g, c in zip(gone, of) if c], {**told, **more}
         got.setdefault('took', {})['title'] = round(time.time() - t, 1)
     t = time.time()
     if got['ok'] or prints:
-        n = write(path, fmt, V, F, top, out, prints, threads, back)
+        n = write(path, fmt, V, F, top, out, prints, threads, back, cards)
+        got.update(of=n, rate=round(V['fps'], 3), **({'cards': len(cards)} if cards else {}))
         if F and n != len(F):
             raise RuntimeError('not as many frames as were read')
         got.setdefault('took', {})['write'] = round(time.time() - t, 1)
@@ -1596,10 +1616,10 @@ def render(body, files, base):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with open(base + '.read.json') as f:
         got = json.load(f)
-    if not got['lift']['ok'] and not got['lift'].get('print', {}).get('lines') and not any(q['ok'] for q in got['lift'].get('title', {}).get('asked', [])):
+    if 'of' not in got['lift']:                 # nothing went, or only words on a shot that stays as it is: no file
         return _answer(got, base)
     v = probe(base + '.mp4', 'mov')
-    return {**got, 'mime': 'video/mp4', 'format': 'mp4', 'width': v['width'], 'height': v['height'], 'seconds': round(v['dur'], 3), 'bytes': os.path.getsize(base + '.mp4'), 'path': base + '.mp4'}
+    return {**got, **({'cards': other_file(base + '.mp4')} if got['lift'].pop('cards', 0) else {}), 'mime': 'video/mp4', 'format': 'mp4', 'width': v['width'], 'height': v['height'], 'seconds': round(v['dur'], 3), 'bytes': os.path.getsize(base + '.mp4'), 'path': base + '.mp4'}
 
 
 def render_safe(body, files, base):

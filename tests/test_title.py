@@ -250,6 +250,25 @@ class WholeWay(FP.Read):
             self.assertLess(np.percentile(off(F[n], ground, box()), 99), 12, n)
         self.assertLess(np.percentile(off(F[46], after, box()), 99), 12)
 
+    def test_the_words_of_an_end_card_go_in_a_second_file_only(self):
+        """The first file shows the card as it was filmed; a caller lays the second one behind its own words"""
+        card, text, at = BLUR[::-1, ::-1], 'TAKE THE QUIZ', (150, 900)
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, 's.mp4'), os.path.join(d, 'o.mp4')
+            FP.write(src, lambda n: words(BLUR) if n < 30 else words(card, text, at), 60)
+            asks = [{'rows': [150, 200], 'times': [[0, 1]], 'shot': [0, 1], 'text': WORDS}, {'rows': [430, 480], 'times': [[1, 2]], 'shot': [1, 2], 'text': text, 'card': 1}]
+            r = lift.lift(src, 'mov', [], out, titles=asks)
+            self.assertEqual(([q['ok'] for q in r['title']['asked']], r['cards'], r['of'], r['rate']), ([True, True], 1, 60, 30), r)
+            first, second = ([lift.planes(b, W, H) for b in lift.frames(o, 'mov', lift.info(o, 'mov'))] for o in (out, lift.other_file(out)))
+            alone = lift.lift(src, 'mov', [], os.path.join(d, 'none.mp4'), titles=asks[1:])
+            self.assertEqual((alone['title']['asked'][0]['ok'], 'of' in alone), (True, False), 'words on a card alone make no file: nothing else is off this video')
+            self.assertFalse(os.path.exists(os.path.join(d, 'none.mp4')))
+        self.assertEqual((len(first), len(second)), (60, 60))
+        for F in first, second:
+            self.assertLess(np.percentile(off(F[20], BLUR, box()), 99), 12, 'the title is off both')
+        self.assertLess(np.percentile(off(second[45], card, box(text, at)), 99), 12)
+        self.assertLess(np.percentile(off(first[45], words(card, text, at), box(text, at)), 99), 12)
+
     def test_without_one_that_goes_there_is_no_file(self):
         with tempfile.TemporaryDirectory() as d:
             src, out = os.path.join(d, 's.mp4'), os.path.join(d, 'o.mp4')
@@ -273,10 +292,10 @@ class Asked(unittest.TestCase):
     def test_what_an_ask_may_hold(self):
         good = {'lift': 1, 'source': FP.T.S, 'bands': [], 'title': [{'rows': [160, 230], 'times': [[0, 3.4]], 'shot': [0, 3.4], 'text': WORDS}]}
         ask = lambda **k: {**good, 'title': [{**good['title'][0], **k}]}
-        for b in good, {**good, 'bands': [[0, 3, 400, 600]]}, {**good, 'title': good['title'] * 40}, {**good, 'print': []}:
+        for b in good, {**good, 'bands': [[0, 3, 400, 600]]}, {**good, 'title': good['title'] * 40}, {**good, 'print': []}, ask(card=1):
             self.assertEqual(media_job.batch_plan({'items': [{'k': 'lift1', 'body': b}]})[0][:2], ('lift1', 'lift'))
         for b in ({**good, 'title': []}, {**good, 'title': good['title'] * 41}, {**good, 'title': WORDS}, ask(rows=[230, 160]), ask(shot=[3, 3]), ask(shot=None), ask(times=[]), ask(text=5),
-                  ask(text='x' * 1501), ask(more=1)):
+                  ask(text='x' * 1501), ask(more=1), ask(card=0), ask(card=True)):
             with self.assertRaises(Exception, msg=b):
                 media_job.batch_plan({'items': [{'k': 'lift1', 'body': b}]})
 
