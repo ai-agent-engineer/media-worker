@@ -1,7 +1,7 @@
 # media-worker
 
 The FÉMI media engines on GitHub Actions (end card swap, static fixes, playable loc, media jobs: `.github/workflows/`),
-one job per run, started by the caller's automation through the API. Renamed from creo-forge on 2026-12-05 (text-erase-worker
+one job per run, started by the caller's automation through the API. The same jobs are ready to run on Modal: `farm/README.md`. Renamed from creo-forge on 2026-12-05 (text-erase-worker
 before 2026-12-03).
 
 The text-erase engine below has no Action any more: `erase.yml` was removed on 2026-12-05, after the caller (FÉMI auto-loc)
@@ -118,6 +118,7 @@ come from the same page.
 | `engine/grid.py` | a batch item too: sheets of small grey cells from many moments of one or two videos, all sheets from one pass (below) |
 | `engine/cut.py` | a batch item too: a finished video cut into a shorter one, exact to the frame, its sound joined (below) |
 | `engine/join.py` | a batch item too: parts of several finished videos as one video, exact to the frame, their sound at one loudness (below) |
+| `farm/` | the four jobs on machines of their own instead of GitHub's: `farm/README.md` |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them

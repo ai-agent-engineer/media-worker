@@ -1,0 +1,4 @@
+# for tests/test_farm.py and the deploy (.github/workflows/deploy.yml)
+modal==1.7.1
+fastapi==0.168.4
+httpx==0.29.0

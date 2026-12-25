@@ -43,7 +43,9 @@ The worker answers in the same object (the other keys of the field and of the jo
            failed   an error: step, error
     ran = the nonce the run started from (the caller takes a result only when ran is its own nonce), run, at, secs
     The answer drops the job's bodies (body; items keep only their k): they are the field's bulk, and the field holds 100k.
-A job whose state is not «sent» is left alone (a second start of the same job, or one the caller has already taken back).
+A job whose state is not «sent» is left alone (a second start of the same job, or one the caller has already taken back), but for the run's own: a machine of the
+farm (farm/README.md) may be taken away in the middle, and the same run then starts again from the beginning on another one.
+An answer goes only into the job it was made from: when the caller has written another job under the key meanwhile (another nonce), nothing is written.
 One job at a time per record field: the field is read and written whole, so two jobs on one field at once would race.
 
 The repository is public, and so are its Actions logs: nothing from the record (URLs, names, field values) is printed;
@@ -67,6 +69,7 @@ import stills                                     # noqa: E402
 import tiles                                      # noqa: E402
 import run_job                                    # noqa: E402
 from run_job import say, step, http               # noqa: E402
+from endcard_job import Replaced                  # noqa: E402
 
 ID = {'job': r'rec[A-Za-z0-9]{14}', 'base': r'app[A-Za-z0-9]{14}', 'table': r'tbl[A-Za-z0-9]{14}', 'field': r'fld[A-Za-z0-9]{14}',
       'key': r'[A-Za-z][A-Za-z0-9]{0,30}'}
@@ -87,6 +90,7 @@ class Job:
         self.url = f'https://api.airtable.com/v0/{base}/{table}/{rec}'
         self.h = {'Authorization': 'Bearer ' + os.environ['AIRTABLE_TOKEN']}
         self.field, self.key = field, key
+        self.nonce = None                 # of the job this run took
 
     def _all(self):
         f = http('GET', self.url + '?returnFieldsByFieldId=true', headers=self.h).get('fields', {})
@@ -98,13 +102,18 @@ class Job:
             raise RuntimeError('the job field is not a JSON object')
         return o
 
-    def read(self):
+    def take(self):
+        """The job as it is -> (job, whether this run may do it)."""
         j = self._all().get(self.key)
-        return j if isinstance(j, dict) else {}
+        j = j if isinstance(j, dict) else {}
+        self.nonce, run = j.get('nonce'), os.environ.get('GITHUB_RUN_ID')
+        return j, j.get('state') == 'sent' or (j.get('state') == 'running' and bool(run) and j.get('run') == run)
 
     def write(self, upd, fresh=False, drop=False):
         o = self._all()                   # read again right before the write: the caller may have written other keys
         j = o.get(self.key) if isinstance(o.get(self.key), dict) else {}
+        if self.nonce and j.get('nonce') != self.nonce:
+            raise Replaced
         if fresh:
             j = {k: v for k, v in j.items() if k not in RUN_KEYS}
         if drop:                          # the answer: the bodies go (the field's bulk), a batch keeps its items' k
@@ -358,8 +367,8 @@ def main():
     try:
         step('read job')
         if rec:
-            job = rec.read()
-            if job.get('state') != 'sent':
+            job, mine = rec.take()
+            if not mine:
                 say(f'job state is «{job.get("state") or "none"}», not «sent»: nothing to do')
                 return
             res['ran'] = job.get('nonce')       # every answer of this run, a refusal too, names the job it answers
@@ -379,6 +388,8 @@ def main():
         else:
             raise audiomix.Refused('a mix job needs a body')
         res['state'] = 'done'
+    except Replaced as e:
+        return say(f'{e}')
     except REFUSED as e:
         res.update({'state': 'refused', 'why': str(e)[:500]})
         say('refused')
@@ -390,6 +401,8 @@ def main():
     if rec:
         try:
             rec.write(res, drop=True)
+        except Replaced as e:
+            return say(f'{e}')
         except Exception:
             say('could not write the answer to the record')
             sys.exit(1)

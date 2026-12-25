@@ -1,0 +1,3 @@
+# the text reader of engine/sweep.py, lines.py and lift.py: the versions of sweep.READER (tests/test_farm.py compares them)
+rapidocr==3.10.1
+onnxruntime==1.32.0

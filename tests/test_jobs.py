@@ -1,4 +1,4 @@
-"""Tests for the record side of worker/endcard_job.py and worker/static_job.py: which answer goes into which job.
+"""Tests for the record side of worker/endcard_job.py, worker/static_job.py, worker/media_job.py and worker/loc_job.py: which answer goes into which job.
 The record is a dict here and the engines are stubs: no media files, no network.
 
     python -m unittest discover -s tests"""
@@ -9,6 +9,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.join(ROOT, 'engine'))
 sys.path.insert(0, os.path.join(ROOT, 'worker'))
 import endcard_job
+import loc_job
+import media_job
 import static_job
 
 IDS = {'job': 'rec' + 'J' * 14, 'base': 'app' + 'B' * 14, 'table': 'tbl' + 'T' * 14, 'field': 'fld' + 'F' * 14}
@@ -117,6 +119,78 @@ class WhoseAnswer(unittest.TestCase):
         for module, r, job, _ in each():
             r.down = 1
             self.assertEqual((run(module, r)[0], r.job, r.patches), (1, job, 0))
+
+
+class Media(unittest.TestCase):
+    """One key of a field that holds other keys too: the caller's own, other jobs."""
+    JOB = {'v': 1, 'kind': 'mix', 'body': {'elements': [1]}, 'state': 'sent', 'nonce': 'n1', 'h': 'x'}
+
+    def run_job(self, job, meanwhile=lambda r: None, error=None):
+        r = Record({'mix': dict(job), 'langs': ['de']})
+
+        def mix(job, rec, a, W, res):
+            meanwhile(r)
+            if error: raise error
+            res['out'] = 'https://files.example/mix.wav'
+        with contextlib.ExitStack() as x:
+            x.enter_context(mock.patch.object(media_job, 'http', r.http))
+            x.enter_context(mock.patch.object(media_job, 'run_mix', mix))
+            argv = ['job'] + [a for k, v in {**IDS, 'key': 'mix'}.items() for a in ('--' + k, v)] + ['--work', x.enter_context(tempfile.TemporaryDirectory())]
+            x.enter_context(mock.patch.object(sys, 'argv', argv))
+            x.enter_context(mock.patch.dict(os.environ, {'AIRTABLE_TOKEN': 'none', 'GITHUB_RUN_ID': '7'}))
+            x.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            try: media_job.main()
+            except SystemExit as e: r.code = e.code
+            finally: media_job.run_job.LOG.close()
+        return r
+
+    def test_the_answer_names_its_job_and_takes_the_bodies_out(self):
+        r = self.run_job(self.JOB)
+        self.assertEqual((r.job['langs'], r.patches), (['de'], 2))
+        m = r.job['mix']
+        self.assertEqual({k: m.get(k) for k in ('state', 'ran', 'run', 'out', 'h', 'body')}, {'state': 'done', 'ran': 'n1', 'run': '7', 'out': 'https://files.example/mix.wav', 'h': 'x', 'body': None})
+
+    def test_a_run_whose_machine_was_taken_away_does_its_job_again_and_no_one_elses(self):
+        self.assertEqual(self.run_job({**self.JOB, 'state': 'running', 'run': '7', 'ran': 'n1'}).job['mix']['state'], 'done')
+        for job in ({**self.JOB, 'state': 'running', 'run': '6'}, {**self.JOB, 'state': 'running'}, {**self.JOB, 'state': 'done', 'run': '7'}, {**self.JOB, 'state': 'failed', 'run': '7'}):
+            r = self.run_job(job)
+            self.assertEqual((r.job['mix'], r.patches), (job, 0))
+
+    def test_a_newer_job_under_the_key_is_not_touched_by_the_old_answer_or_the_old_failure(self):
+        newer = {**self.JOB, 'nonce': 'n2', 'body': {'elements': [2]}}
+        for error in (None, RuntimeError('the engine stopped'), media_job.audiomix.Refused('not this body')):
+            r = self.run_job(self.JOB, lambda r: r.job.update(mix=dict(newer)), error)
+            self.assertEqual((r.job, r.patches), ({'mix': newer, 'langs': ['de']}, 1))
+        r = self.run_job(self.JOB, error=RuntimeError('the engine stopped'))
+        self.assertEqual((r.job['mix']['state'], r.job['mix']['error'], r.code), ('failed', 'the engine stopped', 1))
+
+
+class Loc(unittest.TestCase):
+    JOB = {'v': 1, 'stage': 'test', 'src': 'https://files.example/a.html', 'out': 'https://files.example/b.html', 'mechanic': 'duel', 'onDone': {'Status': 'Queued'}}
+
+    def run_job(self, job):
+        fields = {'Options': json.dumps({'locPlay': job, 'deliverUrl': 'https://files.example/old'})}
+
+        def http(method, url, body=None, headers=None):
+            fields.update((body or {}).get('fields', {}))
+            return {'fields': fields}
+        with contextlib.ExitStack() as x:
+            for target in (loc_job, loc_job.run_job): x.enter_context(mock.patch.object(target, 'http', http))
+            x.enter_context(mock.patch.object(loc_job, 'download', lambda src, path: path))
+            x.enter_context(mock.patch.object(loc_job, 'smoke', lambda *_: []))
+            x.enter_context(mock.patch.object(sys, 'argv', ['job'] + [a for k in ('job', 'base', 'table') for a in ('--' + k, IDS[k])] + ['--work', x.enter_context(tempfile.TemporaryDirectory())]))
+            x.enter_context(mock.patch.dict(os.environ, {'AIRTABLE_TOKEN': 'none', 'GITHUB_RUN_ID': '7'}))
+            x.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            try: loc_job.main()
+            finally: loc_job.run_job.LOG.close()
+        return json.loads(fields['Options']), fields.get('Status')
+
+    def test_a_run_gives_its_answer_once(self):
+        for job in (self.JOB, {**self.JOB, 'state': 'running', 'run': '7'}, {**self.JOB, 'state': 'done', 'run': '6'}):
+            options, status = self.run_job(job)
+            self.assertEqual((options['locPlay']['state'], options['deliverUrl'], status), ('done', self.JOB['out'], 'Queued'))
+        done = {**self.JOB, 'state': 'done', 'run': '7'}
+        self.assertEqual(self.run_job(done), ({'locPlay': done, 'deliverUrl': 'https://files.example/old'}, None))
 
 
 if __name__ == '__main__':
