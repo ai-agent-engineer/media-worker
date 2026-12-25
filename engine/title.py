@@ -100,7 +100,9 @@ class Title:
     def __init__(self, boxes, beside, first, last, V):
         self.k, self.first, self.last, self.boxes, self.others, self.known, self.looks, self.held = V['w'] / 1080, first, last, boxes, beside, {}, [], {}
         self.sure, self.near = (min(b[0] for b in boxes), max(b[1] for b in boxes) - 1), int(math.ceil(NEXT * V['fps']))
-        side, (w, h) = SIDE * self.k, (V['w'], V['h'])
+        # as far as the place of the largest letters reaches (ROOM) and the ground right round it: no ground was left round words 155 pixels tall, and a grey box
+        # stood in their place on the last frames of an end card
+        side, (w, h) = max(SIDE * self.k, ROOM * max(b[5] - b[4] for b in boxes) + BESIDE * self.k), (V['w'], V['h'])
         even = lambda v, m: max(0, min(m, int(v) // 2 * 2))
         self.x0, self.x1 = even(min(b[2] for b in boxes) - side, w), even(max(b[3] for b in boxes) + side + 1, w)
         self.y0, self.y1 = even(min(b[4] for b in boxes) - side, h), even(max(b[5] for b in boxes) + side + 1, h)
