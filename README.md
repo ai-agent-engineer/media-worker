@@ -346,7 +346,9 @@ The finished videos of one week lay between -13.6 and -21.4 LUFS. This brings on
 The caller takes sentences out of a finished video. Two items do its frame work.
 - `{"tiles": 1, "source": URL, "fps": 30, "w": 45, "h": 80, "rows": [[first, last], …]}`: one grey picture, a row per place where the video
   is to be cut, each frame of the row as a tile. The caller reads there on which frame a shot or a caption changes. The answer's `tiles`:
-  `{ok, n, rows}`, n = how many frames the video has.
+  `{ok, n, rows}`, n = how many frames the video has. With `"sound": 1` (2026-12-25) it adds `sound`: how loud the source is during each of
+  these frames, whole dB in the band of a voice (250-3500 Hz), a list per row. A transcript puts the first word after a pause up to a second
+  too early (measured: 0-0.9 s on 14 videos), so the caller asks the sound where a sentence begins and ends.
 - `{"cut": 1, "source": URL, "fps": 30, "width": 1080, "height": 1920, "video": [[first, count], [first, count, span], …], "audio": [[at, from,
   secs], …], "level": 1}`: the cut. The picture is runs of source frames back to back; a run with `span` shows only that many source frames in
   its time (1 = a still, half of count = every frame twice), so a caller can cover the frames of a shot that was cut away. The sound is laid
