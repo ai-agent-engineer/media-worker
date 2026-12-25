@@ -4,7 +4,7 @@ The engine itself was checked against Creatomate's own renders of one real job (
 8 full-frame jpg stills and 7 png contact sheets of 1-27 tiles from three source videos): mean difference 0.35-1.18 levels per
 image, 1.72 on the worst 270 x 480 tile; same frames (the first at or after the moment), same layout, same opaque black where
 no tile is drawn. These tests pin the rules that match came from, so a later change cannot drift away from it unnoticed."""
-import json, os, subprocess, sys, tempfile, unittest
+import hashlib, json, os, subprocess, sys, tempfile, unittest
 
 import numpy as np
 
@@ -172,6 +172,9 @@ class Stills(unittest.TestCase):
         self.assertEqual(res['state'], 'done', res)
         self.assertEqual([o['k'] for o in res['outs']], [1, -1])
         self.assertEqual((res['outs'][0]['format'], res['outs'][1]['seconds']), ('jpg', 1.0))
+        # a still is named by its content too: the caller sees that a picture is the one it has read before, whatever its address
+        self.assertEqual(res['outs'][0]['sha'], hashlib.sha1(open(res['outs'][0]['out'], 'rb').read()).hexdigest()[:16])
+        self.assertNotIn('sha', res['outs'][1])
         self.assertTrue(all(os.path.isfile(o['out']) for o in res['outs']))
         # a batch with one body the engines refuse is refused whole, before anything is read
         job['items'][1]['body']['elements'][0]['type'] = 'text'
