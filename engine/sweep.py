@@ -28,7 +28,7 @@ import importlib.util, json, os, re, subprocess, sys
 
 from stills import ENV, Refused, probe, sniff
 
-READER = ['rapidocr==3.10.1', 'onnxruntime==1.32.0', 'opencv-python-headless==5.0.0.93', 'numpy==2.5.3', 'pillow==12.3.0']
+READER = ['rapidocr==3.10.1', 'onnxruntime==1.32.0', 'opencv-python-headless==5.0.0.93', 'numpy==2.5.3', 'pillow==13.0.0']
 W, H, FPS = 540, 960, 30
 TX, TY = 54, 24                 # a tile
 EDGE, GONE = 160, 0.4           # an edge of the source; under this share of it in the clean copy = erased
