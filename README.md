@@ -114,6 +114,7 @@ come from the same page.
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
 | `engine/lift.py` | a batch item too: captions on a see-through plate taken off a video, the plate by its own sum, the letters from the frames beside (below) |
 | `engine/fineprint.py`, `engine/heal.py` | part of the lift: the fine print (the legal line) goes off the whole video in the same pass, letter by letter (below) |
+| `engine/title.py` | part of the lift too: titles on a calm ground go off in the same pass, stroke by stroke, so that nothing beside them changes (below) |
 | `engine/level.py` | a batch item and a function for the other engines: a finished video at one loudness, its picture copied (below) |
 | `engine/tiles.py` | a batch item too: chosen frames of a video, very small and side by side, in one picture (below) |
 | `engine/grid.py` | a batch item too: sheets of small grey cells from many moments of one or two videos, all sheets from one pass (below) |
@@ -474,6 +475,24 @@ and buttons there, a blurred band hides them. Here they are computed back, and o
 - **What stays visible:** a faint trace on a white app screen that scrolls, specks on a fine pattern. The caller lays its own line on the same spot.
 - **Time:** 20-50 s to learn a line, 15-60 s to follow it, beside the captions' own time on four free cores. The captions come first: with less
   than 45 s + 0.03 s a frame of the lift's 420 s left, or when the line fails, the captions still go and `lift.print.why` says so.
+
+### Titles in the same pass (`engine/title.py`, field `title` of the lift item, 2026-12-25)
+On the opening picture of a product ad, a few things laid out over a blurred photo with big words above them, an eraser takes things for words: it left the
+title and erased a lipstick, or took half of a pair of sunglasses with it. Behind such a title nothing has to be found again: what stands between
+the letters says what is under them.
+- **In:** `title: [{rows: [y0, y1], times: [[from, to], …], shot: [from, to], text}, …]`, at most 40: where (thousandths of the height), when, inside which shot
+  (seconds) and as what a reader saw it. The rows may be off by 130 ‰. A title is taken off inside its shot, and for up to 0.25 s past its cuts where a whip carries it on. `bands: []` is allowed.
+- **Out:** the same file as for the captions and the fine print, one encode for all (a title alone is reason enough for a file), and `lift.title: {asked}`, one answer per
+  ask in order: `ok`, or `why` the title stays (`nobody read it`, `no calm ground`, `it can still be read`); `rows`, `cols` = where its words stand, `shown` = the seconds it is
+  gone from, `calm` = how far the ground is off its own slow course round the words and close to the letters, in grey levels. A title goes whole or not at all.
+- **How:** the head of the file. In every frame the ground is laid from what stands round the words, from coarse to fine; what is off it is a letter, its outline, its
+  shadow or its plate and is painted with the ground. What stands mostly outside the words, or only reaches in, is another thing and keeps its bytes. A
+  fade is followed only while what stands there is shaped like the title.
+- **Measured on 101 titles of 73 of the caller's sources (2026-12-25), looked at by eye:** 55 stand on a calm ground and went clean, 46 are left alone: people,
+  streets, leaves, patterns.
+- **What stays visible:** a soft spot for a few frames where a sharp thing whips past behind the words.
+- **Time:** the reading, then 0.03 s a frame. Captions and fine print come first: with less than 60 s + 0.03 s a frame of the lift's 420 s left the titles
+  stay and `lift.title.why` says so.
 
 ### Sheets of cells (`engine/grid.py`, batch item `{grid: 1, src, t, w, h, top, ch, cols}`, 2026-12-24)
 - **What for:** the caller's text-free copy measures letters by comparing the source with its cleaned copy, strip beside strip, 7-15 times a

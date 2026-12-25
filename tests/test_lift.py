@@ -247,7 +247,7 @@ class Lift(unittest.TestCase):
         with mock.patch.dict(os.environ, {'AIRTABLE_TOKEN': 'x', 'FAL_KEY': 'y'}), mock.patch.object(lift, '_packages', return_value='/lib'), \
                 mock.patch.object(lift.subprocess, 'run', side_effect=run):
             out = go()
-            self.assertEqual((out[1]['lift']['ok'], out[1]['lines']['ok'], out[1]['format'], out[1]['width'], seen.pop('asked')), (True, True, 'mp4', W, [[[0.0, 4.0, 600.0, 700.0]], [[1.0, 2.0]], []]))
+            self.assertEqual((out[1]['lift']['ok'], out[1]['lines']['ok'], out[1]['format'], out[1]['width'], seen.pop('asked')), (True, True, 'mp4', W, [[[0.0, 4.0, 600.0, 700.0]], [[1.0, 2.0]], [], []]))
             self.assertEqual(sorted(seen), ['LANG', 'PATH', 'PYTHONPATH'])
             answer['lift'] = {'ok': False, 'why': 'no see-through plate'}
             out = go()
@@ -255,7 +255,14 @@ class Lift(unittest.TestCase):
             answer['lift'] = {'ok': False, 'why': 'no bands', 'print': {'lines': [{'rows': [700, 720]}], 'asked': [{'ok': True}]}}
             body.update(bands=[], print=[{'rows': [700, 720], 'times': [[0, 4]], 'text': 'Prices may vary'}])
             out = go()
-            self.assertEqual((out[1]['lift']['print']['asked'], out[1]['format'], seen.pop('asked')), ([{'ok': True}], 'mp4', [[], [[1.0, 2.0]], [{'rows': [700.0, 720.0], 'times': [[0.0, 4.0]], 'text': 'Prices may vary'}]]), 'fine print alone is reason enough for a file')
+            self.assertEqual((out[1]['lift']['print']['asked'], out[1]['format'], seen.pop('asked')), ([{'ok': True}], 'mp4', [[], [[1.0, 2.0]], [{'rows': [700.0, 720.0], 'times': [[0.0, 4.0]], 'text': 'Prices may vary'}], []]), 'fine print alone is reason enough for a file')
+            del body['print']
+            body['title'] = [{'rows': [160, 230], 'times': [[0, 4]], 'shot': [0, 4.5], 'text': 'Take the quiz'}]
+            for ok, fmt in ((True, 'mp4'), (False, 'json')):
+                answer['lift'] = {'ok': False, 'why': 'no bands', **({'print': {'lines': []}} if ok else {}), 'title': {'asked': [{'ok': False}, {'ok': ok}]}}
+                out = go()
+                self.assertEqual((out[1]['lift']['title']['asked'][1]['ok'], out[1]['format'], seen.pop('asked')),
+                                 (ok, fmt, [[], [[1.0, 2.0]], [], [{'rows': [160.0, 230.0], 'times': [[0.0, 4.0]], 'shot': [0.0, 4.5], 'text': 'Take the quiz'}]]), 'and so is a title that went')
 
 
 class Parts(unittest.TestCase):

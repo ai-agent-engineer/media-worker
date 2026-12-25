@@ -1,0 +1,219 @@
+"""engine/title.py on a drawn picture (no media files, no network): a title over things laid out on a blurred ground.
+
+What it takes was checked by eye on 101 titles of 73 real 9:16 videos (2026-12-25): 55 went clean, the others stand on people, streets and patterns and are
+left alone. These tests pin what that rests on: only the letters change, a thing beside them or reaching in from outside stays, and a ground that is not calm is refused."""
+import os, sys, tempfile, time, unittest
+
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_fineprint as FP  # noqa: E402  (its reader for the whole way; it sets the paths of engine and worker)
+import lift, media_job, title  # noqa: E402
+
+W, H, WORDS = 1080, 1920, 'BEFORE YOUR LAST ORDER'
+V = {'w': W, 'h': H, 'fps': 30}
+RNG = np.random.default_rng(7)
+BLUR = cv2.resize(cv2.GaussianBlur(RNG.integers(20, 130, (40, 24, 3)).astype(np.float32), (0, 0), 1.5), (W, H), interpolation=cv2.INTER_CUBIC).clip(0, 255).astype(np.uint8)
+AT, SCALE = (90, 400), 2.0                      # the title's first baseline
+THING = (400, 470, 470, 600)                    # something laid out right under it: x0, y0, x1, y1
+
+
+def ink_of(text, at):
+    m = cv2.putText(np.zeros((H, W), np.uint8), text, at, cv2.FONT_HERSHEY_DUPLEX, SCALE, 255, 6, cv2.LINE_AA)
+    return m, cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+
+
+def words(f, text=WORDS, at=AT, ink=(255,) * 3, rim=(0,) * 3, s=1.0):
+    g = f.astype(np.float32)
+    for m, colour in zip(reversed(ink_of(text, at)), (rim, ink)):
+        if colour is not None:
+            m = m[..., None] / np.float32(255) * s
+            g = g * (1 - m) + np.array(colour, np.float32) * m
+    return (g + 0.5).astype(np.uint8)
+
+
+def box(text=WORDS, at=AT):
+    y, x = np.nonzero(ink_of(text, at)[0])
+    return x.min(), x.max() + 1, y.min(), y.max() + 1
+
+
+def thing(f):
+    x0, y0, x1, y1 = THING
+    f = f.copy()
+    cv2.rectangle(f, (x0, y0), (x1, y1), (40, 30, 200), -1)
+    return f
+
+
+def planes(f):
+    return [p.copy() for p in lift.planes(cv2.cvtColor(f, cv2.COLOR_BGR2YUV_I420).tobytes(), W, H)]
+
+
+def line(a, b, bx, text):
+    """What the reader tells of words that stand in the pixels bx"""
+    return [a, b, *(round(v * 1000 / W) for v in bx[:2]), *(round(v * 1000 / H) for v in bx[2:]), None, None, None, None, text]
+
+
+def learn(draw, lines, text=WORDS, shot=(0, 3), read=None, count=90, rows=(170, 215)):
+    ask = {'rows': list(rows), 'times': [list(shot)], 'shot': list(shot), 'text': text}
+    return title.learn([ask], lines, V, count, lambda ns: {n: planes(draw(n)) for n in ns}, read)
+
+
+def off(f, want, bx, room=40):
+    """How far the light of f is off the wanted picture, round the box"""
+    x0, x1, y0, y1 = bx
+    at = slice(max(0, y0 - room), y1 + room), slice(max(0, x0 - room), x1 + room)
+    return np.abs(f[0][at].astype(np.int16) - planes(want)[0][at])
+
+
+class Letters(unittest.TestCase):
+    def gone(self, ground, text=WORDS, lines=None, **ink):
+        (t,), told = learn(lambda n: words(ground, text, **ink), lines or [line(0, 3, box(text), text)], text)
+        self.assertTrue(told[0]['ok'], told)
+        P = planes(words(ground, text, **ink))
+        t.off(30, P)
+        return P
+
+    def test_the_letters_go_and_the_thing_right_under_them_keeps_its_bytes(self):
+        ground = thing(BLUR)
+        P = self.gone(ground)
+        d = off(P, ground, box())
+        self.assertLess(np.percentile(d, 99), 8)
+        self.assertLess(d.max(), 30)
+        x0, y0, x1, y1 = THING
+        for p, q, k in zip(P, planes(ground), (1, 2, 2)):
+            np.testing.assert_array_equal(p[y0 // k:y1 // k, x0 // k:x1 // k], q[y0 // k:y1 // k, x0 // k:x1 // k])
+
+    def test_dark_letters_on_paper_and_coloured_ones_go_too(self):
+        paper = np.full((H, W, 3), (225, 240, 250), np.uint8)
+        for ink in (20, 20, 20), (140, 40, 200):
+            self.assertLess(off(self.gone(paper, ink=ink, rim=None), paper, box()).max(), 8, ink)
+
+    def test_letters_as_light_as_the_wall_go_with_their_outline(self):
+        wall = np.full((H, W, 3), 215, np.uint8)
+        self.assertLess(off(self.gone(wall, ink=(238,) * 3), wall, box()).max(), 8)
+
+    def test_a_plate_goes_with_its_words(self):
+        x0, x1, y0, y1 = box()
+        plate = cv2.rectangle(BLUR.copy(), (x0 - 14, y0 - 14), (x1 + 14, y1 + 14), (255,) * 3, -1)
+        (t,), told = learn(lambda n: words(plate, ink=(10,) * 3, rim=None), [line(0, 3, box(), WORDS)])
+        P = planes(words(plate, ink=(10,) * 3, rim=None))
+        t.off(30, P)
+        self.assertLess(np.percentile(off(P, BLUR, box()), 99), 12)
+
+    def test_other_words_beside_it_are_no_ground(self):
+        two = words(BLUR, 'JOIN THE CAPSULE', (90, 490))
+        P = self.gone(two, lines=[line(0, 3, box(), WORDS), line(0, 3, box('JOIN THE CAPSULE', (90, 490)), 'JOIN THE CAPSULE')])
+        self.assertLess(np.percentile(off(P, two, box(), 0), 99), 10, 'their light is not smeared into its place')
+
+    def test_a_head_that_looks_in_from_below_stays(self):
+        x0, x1, y0, y1 = box()
+        head = cv2.circle(BLUR.copy(), (820, y1 + 160), 145, (90, 120, 160), -1)
+        P = self.gone(head)
+        at = slice(y1 + 16, y1 + 60), slice(700, 940)
+        self.assertLess(np.abs(P[0][at].astype(np.int16) - planes(head)[0][at]).max(), 4)
+
+
+class Judged(unittest.TestCase):
+    def test_a_ground_that_is_not_calm_is_left_alone(self):
+        street = cv2.resize(RNG.integers(0, 255, (120, 68, 3)).astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
+        gone, told = learn(lambda n: words(street), [line(0, 3, box(), WORDS)])
+        self.assertEqual((gone, told[0]['ok'], told[0]['why']), ([], False, 'no calm ground'), told)
+
+    def test_what_nobody_read_and_what_can_still_be_read_stay(self):
+        gone, told = learn(lambda n: BLUR, [line(0, 3, box(), 'something else entirely')])
+        self.assertEqual((gone, told[0]['why']), ([], 'nobody read it'))
+        gone, told = learn(lambda n: words(BLUR), [line(0, 3, box(), WORDS)], read=lambda light: ['BEFORE YOUR'])
+        self.assertEqual((gone, told[0]['why'], told[0]['left']), ([], 'it can still be read', 10))
+
+    def test_whose_words_a_line_is(self):
+        for l, yes in (('BEFORE YOUR', True), ('BEFQRE YOUR LA5T', True), ('LAST ORDER.', True), ('OR', False), ('NOWN', False), ('$9.99', False), ('ORDINARY THINGS', False)):
+            self.assertEqual(title.says(l, WORDS), yes, l)
+        self.assertTrue(title.says('$5', '$5'))
+
+    def test_it_fades_only_while_what_stands_there_is_shaped_like_it(self):
+        share = lambda n: min(1, n / 9) if n < 80 else 0
+        draw = lambda n: words(BLUR, s=share(n)) if n < 80 else words(BLUR, 'OTHER', (240, 400))
+        (t,), told = learn(draw, [line(0.27, 2.67, box(), WORDS)])
+        for n in (4, 6, 40):
+            P = planes(draw(n))
+            t.off(n, P)
+            self.assertLess(np.percentile(off(P, BLUR, box()), 99), 8, n)
+        for n in (82, 88):
+            P = planes(draw(n))
+            t.off(n, P)
+            np.testing.assert_array_equal(P[0], planes(draw(n))[0], 'other words that come after it stay')
+        self.assertEqual(told[0]['shown'], [0.0, 3.0])
+
+    def test_a_whip_carries_it_past_the_cut_but_the_next_shot_keeps_its_own(self):
+        after, lines = BLUR[::-1, ::-1], [line(0, 3.2, box(), WORDS)]
+        for stands, last in (96, 98), (180, 93):         # it stands 6 frames past the cut at 3 s, or for good
+            draw = lambda n: words(BLUR) if n < stands else after
+            (t,), told = learn(draw, lines, count=180)
+            self.assertEqual((t.last + 1, told[0]['shown']), (last, [0.0, round(last / 30, 3)]))
+            for n in 95, 97:
+                P = planes(draw(n))
+                t.off(n, P)
+                self.assertLess(np.percentile(off(P, BLUR if n < min(stands, last) else draw(n), box()), 99), 8, (stands, n))
+
+    def test_a_line_of_the_shot_before_does_not_count(self):
+        gone, told = learn(lambda n: words(BLUR), [line(0, 3.08, box(), WORDS)], shot=(3, 6), count=180)
+        self.assertEqual(told[0]['why'], 'nobody read it')
+
+    def test_where_the_reader_looks(self):
+        q = lambda a, b, s, e, y0, y1: {'rows': [y0, y1], 'times': [[a, b]], 'shot': [s, e], 'text': 'x'}
+        self.assertEqual(title.bands([q(0, 3, 0, 3.4, 200, 240), q(1, 3, 0, 3.4, 260, 270)]), [[0, 0.5, 70, 370], [0.5, 3.4, 70, 400]])
+        self.assertEqual(title.bands([q(5, 6, 4, 9, 20, 990)]), [[4.5, 6.5, 0, 1000]])
+
+
+class WholeWay(FP.Read):
+    def test_a_title_alone_is_reason_enough_for_a_file(self):
+        """Read by the real reader, taken off, written; the shot after it keeps its picture"""
+        ground, after = thing(BLUR), thing(BLUR[::-1, ::-1])
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, 's.mp4'), os.path.join(d, 'o.mp4')
+            FP.write(src, lambda n: words(ground) if n < 45 else after, 60)
+            ask = {'rows': [150, 200], 'times': [[0, 1.5]], 'shot': [0, 1.5], 'text': WORDS}
+            r = lift.lift(src, 'mov', [], out, titles=[ask, {**ask, 'text': 'TAKE THE QUIZ'}])
+            self.assertEqual([(q['ok'], q.get('why')) for q in r['title']['asked']], [(True, None), (False, 'nobody read it')], r)
+            info = lift.info(out, 'mov')
+            F = [lift.planes(b, W, H) for b in lift.frames(out, 'mov', info)]
+        self.assertEqual((r['ok'], len(F)), (False, 60))
+        for n in (0, 20, 44):
+            self.assertLess(np.percentile(off(F[n], ground, box()), 99), 12, n)
+        self.assertLess(np.percentile(off(F[46], after, box()), 99), 12)
+
+    def test_without_one_that_goes_there_is_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, 's.mp4'), os.path.join(d, 'o.mp4')
+            FP.write(src, lambda n: BLUR, 20)
+            r = lift.lift(src, 'mov', [], out, titles=[{'rows': [150, 200], 'times': [[0, 0.6]], 'shot': [0, 0.6], 'text': WORDS}])
+            self.assertEqual((r['ok'], r['title']['asked'][0]['ok'], os.path.exists(out)), (False, False, False))
+
+
+class Asked(unittest.TestCase):
+    def test_what_goes_wrong_with_a_title_costs_nothing_else(self):
+        F, was = [None] * 100, title.bands
+        told = lambda until: lift._titles('x.mp4', 'mp4', {'fps': 30}, [{}], F, 0, until)
+        self.assertEqual(told(time.time() + 20), ([], {'title': {'asked': [], 'why': 'no time left for it'}}))
+        try:
+            title.bands = lambda *a: 1 / 0
+            gone, r = told(time.time() + 1000)
+            self.assertEqual((gone, r['title']['asked'], r['title']['why'][:9]), ([], [], 'it failed'))
+        finally:
+            title.bands = was
+
+    def test_what_an_ask_may_hold(self):
+        good = {'lift': 1, 'source': FP.T.S, 'bands': [], 'title': [{'rows': [160, 230], 'times': [[0, 3.4]], 'shot': [0, 3.4], 'text': WORDS}]}
+        ask = lambda **k: {**good, 'title': [{**good['title'][0], **k}]}
+        for b in good, {**good, 'bands': [[0, 3, 400, 600]]}, {**good, 'title': good['title'] * 40}, {**good, 'print': []}:
+            self.assertEqual(media_job.batch_plan({'items': [{'k': 'lift1', 'body': b}]})[0][:2], ('lift1', 'lift'))
+        for b in ({**good, 'title': []}, {**good, 'title': good['title'] * 41}, {**good, 'title': WORDS}, ask(rows=[230, 160]), ask(shot=[3, 3]), ask(shot=None), ask(times=[]), ask(text=5),
+                  ask(text='x' * 1501), ask(more=1)):
+            with self.assertRaises(Exception, msg=b):
+                media_job.batch_plan({'items': [{'k': 'lift1', 'body': b}]})
+
+
+if __name__ == '__main__':
+    unittest.main()
