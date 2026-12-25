@@ -62,7 +62,7 @@ class Cut(unittest.TestCase):
     def test_the_file_shows_exactly_the_frames_asked_for_and_the_sound_of_the_same_moments(self):
         # 0:00-1:00, then 3:15 on; the last 6 frames before the join are shown twice, one still frame opens the second part
         r = self.run_it(self.body([[0, 24], [24, 12, 6], [94, 4, 1], [95, 35]], [[0, 0, 1.225], [1.175, 3.1083, 1.325]]))
-        self.assertEqual((r['cut']['ok'], r['cut']['frames'], r['cut']['joins']), (True, 75, 1), r['cut'])
+        self.assertEqual((r['cut']['ok'], r['cut']['frames'], r['cut']['joins'], r['cut']['of']), (True, 75, 1, SECS * 30), r['cut'])
         self.assertEqual((r['mime'], r['width'], r['height'], r['seconds']), ('video/mp4', W, H, 2.5))
         want = list(range(24)) + [24 + i // 2 for i in range(12)] + [94] * 4 + list(range(95, 130))
         self.assertEqual(numbers(r['path']), want)
@@ -80,6 +80,7 @@ class Cut(unittest.TestCase):
         r = self.run_it(self.body([[30, 30], [120, 30]], []), fps=25, sound=False)
         self.assertTrue(r['cut']['ok'], r['cut'])
         grid = lambda n: -(-n * 25 // 30)                         # the first frame of a 25 fps file at or after n / 30
+        self.assertEqual(r['cut']['of'], 1 + max(n for n in range(200) if grid(n) < SECS * 25))
         self.assertEqual(numbers(r['path']), [grid(n) for n in [*range(30, 60), *range(120, 150)]])
         self.assertNotIn('audio', subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', r['path']], capture_output=True, text=True).stdout)
 

@@ -16,8 +16,9 @@ audio: the sound, piece after piece, in seconds: `secs` of the source from `from
     before it has ended the two are cross-faded over that time (at most FADE_MAX) at equal loudness, so the music has no hole; two pieces
     that only touch get a fade of a few milliseconds each. A source without sound gives a video without sound.
 level: the joined sound is brought to one loudness (level.py, -14 LUFS / -1 dBTP) before it is encoded, so it is encoded once.
-The answer's `cut`: {ok: true, frames, joins, worst} beside width, height, seconds, bytes: the file was read back and every one of its frames
-compared with the source frame it should show (`worst` = the largest mean difference, 0-255, of a frame seen small); with level also
+The answer's `cut`: {ok: true, frames, joins, worst, of} beside width, height, seconds, bytes: the file was read back and every one of its frames
+compared with the source frame it should show (`worst` = the largest mean difference, 0-255, of a frame seen small); of = how many frames the
+source has on this grid, so a caller that puts the piece back (join.py) knows where the video ends; with level also
 level: {ok, changed, from, to, peak, gain, ...}, where ok: false only means the sound stayed as it was. {ok: false, why} when the source
 cannot be read or the file is not what was asked. The item's file is then that JSON."""
 import bisect, json, math, os, re, struct, subprocess
@@ -265,6 +266,14 @@ def write(shots, snd, w, h, fps, tags, base):
     return out, {'frames': n, 'worst': round(worst, 2)}, why
 
 
+def length(ts, fps):
+    """How many frames of the grid the source shows: frame length - 1 is its last one."""
+    n = int(ts[-1] * fps) + 2
+    while n and frame_at(ts, n - 1, fps) is None:
+        n -= 1
+    return n
+
+
 def wanted(ts, runs, fps):
     """The source frame of every frame the runs show; raises Refused when one is past the end."""
     want = [frame_at(ts, first + i * span // count, fps) for first, count, span in runs for i in range(count)]
@@ -277,7 +286,8 @@ def render(body, files, base):
     p = plan(body)
     path, fmt, v, st = open_video(files, p['source'])
     w, h, fps = p['w'], p['h'], p['fps']
-    want = wanted(times(path, fmt), p['runs'], fps)
+    ts = times(path, fmt)
+    want = wanted(ts, p['runs'], fps)
     total = p['n'] / fps
     pcm = sound(path, fmt, p['pieces'], total) if p['pieces'] else None
     snd, loud = base + '.wav', None
@@ -289,7 +299,7 @@ def render(body, files, base):
     for f in (base + '.wav', base + '.level.wav'):
         if os.path.exists(f):
             os.remove(f)
-    c = {'ok': True, 'frames': read['frames'], 'joins': len(p['pieces']) - 1 if p['pieces'] else 0, 'worst': read['worst'], **({'level': loud} if loud else {})}
+    c = {'ok': True, 'frames': read['frames'], 'joins': len(p['pieces']) - 1 if p['pieces'] else 0, 'worst': read['worst'], 'of': length(ts, fps), **({'level': loud} if loud else {})}
     if why:
         return _answer({**c, 'ok': False, 'why': why}, base)
     return {'cut': c, 'mime': 'video/mp4', 'format': 'mp4', 'width': w, 'height': h, 'seconds': round(total, 3), 'bytes': os.path.getsize(out), 'path': out}
