@@ -323,7 +323,7 @@ class Film(unittest.TestCase):
         self.assertEqual(plan(body([ok, words, shape]))[0][1], 'film')
         self.assertEqual(film.sources(body([ok, {'type': 'audio', 'track': 9, 'source': FLAT, 'time': 0, 'duration': 1}], against=URL.replace('clip', 'theirs'))),
                          [URL, FLAT, URL.replace('clip', 'theirs')])
-        wrong = [body([ok], film=2), body([ok], film=True), body([ok], output_format='gif'), body([ok], width=181), body([ok], frame_rate=29.97), body([ok], more=1), body([]), body([ok], 0),
+        wrong = [body([ok], film=2), body([ok], film=True), body([ok], output_format='gif'), body([ok], width=181), body([ok], frame_rate=29.97), body([ok], more=1), body([]), body([ok], 0), body([ok], 301),
                  body([ok], against='http://x/a.mp4'), body([{**ok, 'type': 'image'}]), body([None]), body('x'), body([{**words, 'animations': 5}]), body([{**shape, 'path': None}]),
                  body([{k: v for k, v in ok.items() if k != 'track'}]), body([{k: v for k, v in ok.items() if k != 'duration'}]), body([ok, {k: v for k, v in ok.items() if k != 'time'}])]
         for k in ({'volume': '100%'}, {'visible': True}, {'fit': 'contain'}, {'source': 'file:///etc/passwd'}, {'speed': '5%'}, {'trim_duration': 0.5}, {'x': '10%'}, {'width': 91, 'height': 80, 'fit': 'fill'},

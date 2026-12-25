@@ -48,7 +48,7 @@ except ImportError:
     skia = hb = None
 
 FONTS = os.environ.get('FILM_FONTS', '/opt/fonts/node_modules/@expo-google-fonts')      # complete files of the versions Creatomate draws with (farm/Dockerfile)
-MAX_SECONDS, MAX_ELEMENTS, MAX_DEPTH = 600, 4000, 4
+MAX_SECONDS, MAX_ELEMENTS, MAX_DEPTH = 300, 4000, 4     # a job has 12 minutes, a second of video takes up to one
 CRF, PRESET, TOP = 18, 'veryfast', 12_000_000
 LOW = 0.97
 AHEAD = 90                          # frames a reader decodes to get to the one it is asked for; further on a new one is quicker

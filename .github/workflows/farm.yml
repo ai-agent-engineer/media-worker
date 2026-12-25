@@ -1,9 +1,9 @@
-# The machine of the farm (farm/README.md), whenever what it is made of changes: it can be built, every engine passes its tests on it, the browser of the
-# smoke tests starts. No secrets.
+# The machine of the farm (farm/README.md), whenever what it is made of or what runs on it changes: it can be built, every engine passes its tests on it (those of
+# engine/film.py only here: test.yml has nothing to draw with), the browser of the smoke tests starts. No secrets.
 name: farm
 on:
   push:
-    paths: [farm/**, requirements.txt, engine/film.py, engine/sweep.py, engine/vidloc.py, tests/test_film.py, .github/workflows/farm.yml]
+    paths: [farm/**, requirements.txt, engine/**, worker/**, tests/**, .github/workflows/farm.yml]
 permissions:
   contents: read
 jobs:

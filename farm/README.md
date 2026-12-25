@@ -11,7 +11,7 @@ the Actions of this repository are left with what they are for, its tests.
 | `app.py` | the four jobs of `.github/workflows/` with the same scripts, inputs and time limits, and the door that starts them |
 | `../.github/workflows/deploy.yml` | every push to main whose tests are green goes live here by itself |
 | `../tests/test_farm.py` | the door, the start of a job, both lanes the same |
-| `../.github/workflows/farm.yml` | a change of the machine: it can be built, and all tests pass on it |
+| `../.github/workflows/farm.yml` | a change of the machine, an engine, the worker or a test: the machine can be built, and all tests pass on it (those of `engine/film.py` only here); the deploy waits for it |
 
 ## How a job goes
 1. The caller writes the job into its record, as always.
