@@ -169,7 +169,7 @@ def unpacked(body, n):
         inside = json.loads(z.decompress(base64.b64decode(body['packed'], validate=True), MAX_BODY))
         if not z.eof or not isinstance(inside, dict):
             raise ValueError
-    except (ValueError, TypeError, zlib.error):
+    except (ValueError, TypeError, RecursionError, zlib.error):
         raise audiomix.Refused(f'item {n}: packed is not a body') from None
     return {**inside, **{k: v for k, v in body.items() if k != 'packed'}}
 

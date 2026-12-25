@@ -156,13 +156,13 @@ class Stills(unittest.TestCase):
         # as a Code step packs it: zlib.deflateRawSync(JSON.stringify(body)).toString('base64'); a key beside `packed` is added to the body
         def small(v, end=True):
             z = zlib.compressobj(9, zlib.DEFLATED, -15)
-            return base64.b64encode(z.compress(json.dumps(v).encode()) + (z.flush() if end else z.flush(zlib.Z_SYNC_FLUSH))).decode()
+            return base64.b64encode(z.compress(v if isinstance(v, bytes) else json.dumps(v).encode()) + (z.flush() if end else z.flush(zlib.Z_SYNC_FLUSH))).decode()
         still = {'output_format': 'jpg', 'width': 72, 'height': 128, 'elements': [{'type': 'video', 'source': 'https://v3b.fal.media/files/b/x/clip.mp4', 'fit': 'cover', 'time': 0}]}
         plan = lambda b: media_job.batch_plan({'items': [{'k': 'q', 'body': b}]})
         self.assertEqual(plan({'packed': small(still), 'snapshot_time': 1}), plan({**still, 'snapshot_time': 1}))
         with self.assertRaisesRegex(media_job.audiomix.Refused, 'unknown body keys: index'):
             plan({'packed': 'q1bKzEtJrVCyMqwFAA==', **still, 'snapshot_time': 1})                # packed by Node: {"index":1}
-        for bad in ('', 'not base64!', small(still)[:40], small(still, end=False), small([still]), small('x'), small({'a': 'x' * (5 << 20)}), None, 7, {}):
+        for bad in ('', 'not base64!', small(still)[:40], small(still, end=False), small([still]), small('x'), small({'a': 'x' * (5 << 20)}), small(b'[' * (4 << 20)), None, 7, {}):
             with self.subTest(str(bad)[:20]), self.assertRaisesRegex(media_job.audiomix.Refused, 'item 0: packed is not a body'):
                 plan({'packed': bad, 'snapshot_time': 1})
 
