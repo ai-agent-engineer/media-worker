@@ -207,62 +207,90 @@ def levelled(snd, out):
     return (out if g['ok'] and g['changed'] else snd), g
 
 
-def render(body, files, base):
-    p = plan(body)
-    path, fmt, v, st = open_video(files, p['source'])
-    ts, w, h, fps = times(path, fmt), p['w'], p['h'], p['fps']
-    want = [frame_at(ts, first + i * span // count, fps) for first, count, span in p['runs'] for i in range(count)]
-    if None in want:
-        raise Refused('the cut goes past the end of the source')
-    total = p['n'] / fps
-    pcm = sound(path, fmt, p['pieces'], total) if p['pieces'] else None
-    snd, small, out, loud = base + '.wav', base + '.gray', base + '.mp4', None
-    if pcm is not None:
-        wav(pcm, snd)
-        if 'level' in body:
-            snd, loud = levelled(snd, base + '.level.wav')
-    grey = f'scale={SMALL[0]}:{SMALL[1]}:flags=area,format=gray'
+def look(v, st, w, h):
+    """The filter that brings a source's frames to the size, range and pixel format of the file that is written."""
     fit = '' if (v['width'], v['height']) == (w, h) else f'scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},'
-    full = st.get('color_range') == 'pc'
+    return fit + ('scale=in_range=pc:out_range=tv,' if st.get('color_range') == 'pc' else '') + 'format=yuv420p'
+
+
+def colours(st):
+    """The colour tags the written file carries: the source's own, always in video range."""
     tags = [x for key, opt in (('color_space', '-colorspace'), ('color_primaries', '-color_primaries'), ('color_transfer', '-color_trc'))
             if re.fullmatch(r'[a-z0-9-]{3,20}', str(st.get(key) or '')) and st[key] != 'unknown' for x in (opt, st[key])]
-    if full or st.get('color_range') == 'tv':
-        tags += ['-color_range', 'tv']
+    return tags + (['-color_range', 'tv'] if st.get('color_range') in ('pc', 'tv') else [])
+
+
+def write(shots, snd, w, h, fps, tags, base):
+    """Encode shots = [(path, demuxer, filter, the source frame of every frame shown), ...] one after another over the sound file snd (None = silent),
+    then read the file back. -> (path, {frames, worst}, why it is not what was asked or None)"""
+    small, out = base + '.gray', base + '.mp4'
+    grey = f'scale={SMALL[0]}:{SMALL[1]}:flags=area,format=gray'
     enc = subprocess.Popen([*QUIET, '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-',
-                            *(['-f', 'wav', '-i', snd, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '256k'] if pcm is not None else ['-map', '0:v']),
+                            *(['-f', 'wav', '-i', snd, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '256k'] if snd else ['-map', '0:v']),
                             '-c:v', 'libx264', '-preset', 'fast', '-crf', CRF, '-maxrate', str(TOP), '-bufsize', str(TOP), '-pix_fmt', 'yuv420p', *tags,
                             '-movflags', '+faststart', '-f', 'mp4', out, '-map', '0:v', '-vf', grey, '-f', 'rawvideo', small],
                            stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV)
-    at = 0
-    frames = decode(path, fmt, fit + ('scale=in_range=pc:out_range=tv,' if full else '') + 'format=yuv420p', w * h * 3 // 2)
+    whole_ = True
     try:
-        for i, b in enumerate(frames):
-            while at < len(want) and want[at] == i:
-                enc.stdin.write(b)
-                at += 1
-            if at == len(want):
-                break
+        for path, fmt, vf, want in shots:
+            at, frames = 0, decode(path, fmt, vf, w * h * 3 // 2)
+            try:
+                for i, b in enumerate(frames):
+                    while at < len(want) and want[at] == i:
+                        enc.stdin.write(b)
+                        at += 1
+                    if at == len(want):
+                        break
+            finally:
+                frames.close()
+            whole_ = whole_ and at == len(want)
         enc.stdin.close()
     except BrokenPipeError:
         pass
-    finally:
-        frames.close()
-    if enc.wait(timeout=600) or at != len(want):
-        raise RuntimeError('ffmpeg could not write the cut' if at == len(want) else 'the source ended before the cut did')
+    if enc.wait(timeout=600) or not whole_:
+        raise RuntimeError('ffmpeg could not write the cut' if whole_ else 'the source ended before the cut did')
     # the file read back: as many frames as asked, each the one it should be, the sound as long as the picture
-    size, worst, n = SMALL[0] * SMALL[1], 0.0, 0
+    size, worst, n, asked_n = SMALL[0] * SMALL[1], 0.0, 0, sum(len(s[3]) for s in shots)
     asked = np.fromfile(small, np.uint8).reshape(-1, size).astype(np.int16)
     for b in decode(out, 'mov', grey, size):
         if n < len(asked):
             worst = max(worst, float(np.abs(np.frombuffer(b, np.uint8) - asked[n]).mean()))
         n += 1
-    for f in (small, base + '.wav', base + '.level.wav'):
+    os.remove(small)
+    dur, total = probe(out, 'mov')['dur'], asked_n / fps
+    why = None
+    if n != asked_n or len(asked) != n or worst > WORST or abs(dur - total) > 0.1:
+        why = f'the file is not the cut that was asked: {n} of {asked_n} frames, {dur:.2f} of {total:.2f} s, a frame off by {worst:.1f}'
+    return out, {'frames': n, 'worst': round(worst, 2)}, why
+
+
+def wanted(ts, runs, fps):
+    """The source frame of every frame the runs show; raises Refused when one is past the end."""
+    want = [frame_at(ts, first + i * span // count, fps) for first, count, span in runs for i in range(count)]
+    if None in want:
+        raise Refused('the cut goes past the end of the source')
+    return want
+
+
+def render(body, files, base):
+    p = plan(body)
+    path, fmt, v, st = open_video(files, p['source'])
+    w, h, fps = p['w'], p['h'], p['fps']
+    want = wanted(times(path, fmt), p['runs'], fps)
+    total = p['n'] / fps
+    pcm = sound(path, fmt, p['pieces'], total) if p['pieces'] else None
+    snd, loud = base + '.wav', None
+    if pcm is not None:
+        wav(pcm, snd)
+        if 'level' in body:
+            snd, loud = levelled(snd, base + '.level.wav')
+    out, read, why = write([(path, fmt, look(v, st, w, h), want)], snd if pcm is not None else None, w, h, fps, colours(st), base)
+    for f in (base + '.wav', base + '.level.wav'):
         if os.path.exists(f):
             os.remove(f)
-    dur = probe(out, 'mov')['dur']
-    c = {'ok': True, 'frames': n, 'joins': len(p['pieces']) - 1 if p['pieces'] else 0, 'worst': round(worst, 2), **({'level': loud} if loud else {})}
-    if n != p['n'] or len(asked) != n or worst > WORST or abs(dur - total) > 0.1:
-        return _answer({**c, 'ok': False, 'why': f'the file is not the cut that was asked: {n} of {p["n"]} frames, {dur:.2f} of {total:.2f} s, a frame off by {worst:.1f}'}, base)
+    c = {'ok': True, 'frames': read['frames'], 'joins': len(p['pieces']) - 1 if p['pieces'] else 0, 'worst': read['worst'], **({'level': loud} if loud else {})}
+    if why:
+        return _answer({**c, 'ok': False, 'why': why}, base)
     return {'cut': c, 'mime': 'video/mp4', 'format': 'mp4', 'width': w, 'height': h, 'seconds': round(total, 3), 'bytes': os.path.getsize(out), 'path': out}
 
 

@@ -117,6 +117,7 @@ come from the same page.
 | `engine/tiles.py` | a batch item too: chosen frames of a video, very small and side by side, in one picture (below) |
 | `engine/grid.py` | a batch item too: sheets of small grey cells from many moments of one or two videos, all sheets from one pass (below) |
 | `engine/cut.py` | a batch item too: a finished video cut into a shorter one, exact to the frame, its sound joined (below) |
+| `engine/join.py` | a batch item too: parts of several finished videos as one video, exact to the frame, their sound at one loudness (below) |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them
@@ -356,6 +357,21 @@ The caller takes sentences out of a finished video. Two items do its frame work.
   source, a cut past the end of the video or a file that is not what was asked is `{ok: false, why}`, and the caller renders elsewhere.
 - Measured (2026-12-24): a 57 s cut of a 1080 × 1920 ad against the same cut from Creatomate: all 1,704 frames the same picture. The music dips
   by 4 dB at a join (median of 29) where the fades to silence of the old render left a hole of 23 dB.
+
+### Parts of several videos as one (`engine/join.py`, batch item `{join: 1, …}`, 2026-12-25)
+The caller puts the opening of one finished ad in front of another one. Both keep their own frames and their own sound: nothing is drawn or
+spoken again.
+- **In:** `{"join": 1, "fps": 30, "width": 1080, "height": 1920, "level": 1, "parts": [{"source": URL, "video": [[first, count], …], "audio":
+  [[at, from, secs], …]}, …]}`, 2-8 parts in the order they show. `video` and `audio` of a part are those of a cut (above), counted from the
+  part's own first frame; its sound ends with its picture.
+- **Out:** `join: {ok, frames, parts, worst, level}`. As for a cut the finished file is read back and every frame compared with the one it
+  should be; `{ok: false, why}` and the caller renders elsewhere.
+- **Sound:** two ads are mixed by two people, 7 LU apart is common (measured: -14.5 and -21.7), so with `level` each part is brought to
+  -14 LUFS by itself before the whole is. The first part goes down over 0.06 s, the next comes up over 0.02 s: no click, no lost first word.
+- **Colours:** a source tagged BT.601 is converted, the file is written and tagged BT.709.
+- **For the caller:** the frame where a picture changes, never the second: a cut one frame late leaves the old scene in the picture for a blink, and
+  that is what people notice first. `tiles` shows on which frame a shot or a caption changes.
+- Measured (2026-12-25): six pairs of 1080 × 1920 ads, 38-59 s: every frame the source's own, -14.0 or -14.1 LUFS, ~65 s each on 4 cores.
 
 ### Words of the source still showing (`engine/sweep.py`, batch item `{sweep: 1, source, clean, result, erased?}`, 2026-12-23)
 The finished file is judged from some 25 stills; a caption that shows through for 3-20 frames sits between them. This reads every frame.
