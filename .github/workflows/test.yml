@@ -24,7 +24,7 @@ jobs:
       - name: ffmpeg
         timeout-minutes: 9
         uses: ./.github/actions/ffmpeg
-      - run: pip install -q -r requirements.txt
+      - run: pip install -q -r requirements.txt -r farm/test-requirements.txt
       # SWEEP_READER: engine/sweep.py installs its text reader for one test, as it does in a job
       - run: python -m unittest discover -s tests -v
         env:

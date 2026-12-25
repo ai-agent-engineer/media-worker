@@ -136,6 +136,12 @@ class Sweep(unittest.TestCase):
         self.assertEqual(sorted(seen), ['LANG', 'PATH', 'PYTHONPATH'])
 
 
+class Packages(unittest.TestCase):
+    def test_a_machine_that_has_the_reader_installs_nothing(self):
+        with mock.patch.object(sweep.importlib.util, 'find_spec', return_value=object()), mock.patch.object(sweep.subprocess, 'run', side_effect=AssertionError('pip')):
+            self.assertEqual(sweep._packages('/nowhere'), '')
+
+
 @unittest.skipUnless(os.environ.get('SWEEP_READER'), 'the real reader is installed only where SWEEP_READER is set')
 class RealReader(unittest.TestCase):
     def test_the_real_reader_reads_the_word(self):

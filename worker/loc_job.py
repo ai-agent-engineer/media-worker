@@ -26,7 +26,8 @@ The worker answers in the same block (the caller's keys stay):
                    -> failed   step, error (and smoke when a test failed)
 A test passes when every check the source passes also passes on the localized file (a source that fails its own check is
 not the localization's fault, so it is listed, not held against it).
-A run starts by dropping the last run's keys (RUN_KEYS) and Options.deliverUrl.
+A run starts by dropping the last run's keys (RUN_KEYS) and Options.deliverUrl. A run that has given its answer and is started once more (a machine of the farm,
+farm/README.md) leaves the job alone.
 
 The repository is public, and so are its Actions logs: nothing from the record (URLs, words, field values) is printed;
 stdout gets step names, counts and timings only. The smoke tests' own output goes to WORK/log.txt (never uploaded)."""
@@ -167,6 +168,8 @@ def main():
         step('read job')
         job = (rec.options().get('locPlay') or {}) if rec else json.load(open(a.spec))
         if job.get('v') != 1 or job.get('stage') not in ('test', 'frame', 'build'): raise RuntimeError('locPlay v1 with a stage expected')
+        if rec and job.get('state') in ('frame', 'done') and job.get('run') and job['run'] == os.environ.get('GITHUB_RUN_ID'):
+            return say('this run has given its answer already: nothing to do')
         if rec: rec.patch_loc({'state': 'running', 'run': os.environ.get('GITHUB_RUN_ID'),
                                'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, fresh=True)
         stage = job['stage']; say(f'stage {stage}')
