@@ -118,6 +118,7 @@ come from the same page.
 | `engine/grid.py` | a batch item too: sheets of small grey cells from many moments of one or two videos, all sheets from one pass (below) |
 | `engine/cut.py` | a batch item too: a finished video cut into a shorter one, exact to the frame, its sound joined (below) |
 | `engine/join.py` | a batch item too: parts of several finished videos as one video, exact to the frame, their sound at one loudness (below) |
+| `engine/film.py` | a batch item too, on the farm only: a whole finished video drawn from its render body, in Creatomate's place (below) |
 | `farm/` | the four jobs on machines of their own instead of GitHub's: `farm/README.md` |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
@@ -376,6 +377,17 @@ spoken again.
 - **For the caller:** the frame where a picture changes, never the second: a cut one frame late leaves the old scene in the picture for a blink, and
   that is what people notice first. `tiles` shows on which frame a shot or a caption changes.
 - Measured (2026-12-25): six pairs of 1080 × 1920 ads, 38-59 s: every frame the source's own, -14.0 or -14.1 LUFS, ~65 s each on 4 cores.
+
+### A finished video in Creatomate's place (`engine/film.py`, batch item `{film: 1, …}`, 2026-12-25)
+Creatomate draws one video at a time for a whole account, so a finished one waits behind all others. Here the same body is drawn on a machine of its own.
+- **In:** the caller's Creatomate video body with `"film": 1`: clips, compositions, masks, shapes, words with a shadow or an outline, transcripts, fades, sound.
+  What the engine does not know (any other key, an animation, a font, a letter) is refused before anything is downloaded, and the caller renders in Creatomate.
+- **Out:** the mp4 and `film: {ok, frames, worst, parts, secs}`. The frames are drawn in parts, one per core, each by a program of its own; the file is read back and
+  every frame compared with the one that was drawn. `{ok: false, why}` and the caller renders in Creatomate.
+- **The same picture:** the rules (docstring) were read off 27 finished videos, 27-132 s, and compared with them on all 43,633 frames: mean SSIM 0.985-0.992 a video, what
+  two encoders leave of one picture. `"against": URL` compares any new one with a finished file of the same body: `like: {ok, frames, mean, low, worst}`.
+- **Speed:** a minute of 1080 x 1920 takes about 45 s on 4 cores.
+- **Only on the farm** (`farm/Dockerfile`): it draws with Skia, HarfBuzz and whole font files in one fixed version. A machine without them refuses the job.
 
 ### Words of the source still showing (`engine/sweep.py`, batch item `{sweep: 1, source, clean, result, erased?}`, 2026-12-23)
 The finished file is judged from some 25 stills; a caption that shows through for 3-20 frames sits between them. This reads every frame.

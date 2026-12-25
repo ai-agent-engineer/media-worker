@@ -7,7 +7,7 @@ the Actions of this repository are left with what they are for, its tests.
 
 | File | What |
 |---|---|
-| `Dockerfile`, `requirements.txt` | the machine of every job: Ubuntu 24.04 with its ffmpeg 6.1 as in GitHub's lane, the packages, the text reader, the fonts, the browser |
+| `Dockerfile`, `requirements.txt` | the machine of every job: Ubuntu 24.04 with its ffmpeg 6.1 as in GitHub's lane, the packages, the text reader, the fonts, the browser; and what `engine/film.py` draws with, which GitHub's lane does not have |
 | `app.py` | the four jobs of `.github/workflows/` with the same scripts, inputs and time limits, and the door that starts them |
 | `../.github/workflows/deploy.yml` | every push to main whose tests are green goes live here by itself |
 | `../tests/test_farm.py` | the door, the start of a job, both lanes the same |
@@ -17,7 +17,7 @@ the Actions of this repository are left with what they are for, its tests.
 1. The caller writes the job into its record, as always.
 2. It calls the door: the address and the body of GitHub's «start this workflow», another host and key.
 3. The farm answers 204 and starts a machine for this one job. The script is the same, so is its answer in the record.
-4. No 204 → the caller asks GitHub, as always.
+4. No 204 → the caller asks GitHub, as always; for a film, which only this machine can draw, it renders in Creatomate.
 
 ## What it needs
 | Where | What |

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one media job of the caller's recipe off Creatomate's queue (engine/audiomix.py, engine/stills.py) or one it cannot do
 at all (engine/heal.py, engine/gaps.py, engine/sweep.py, engine/lines.py, engine/lift.py, engine/level.py, engine/tiles.py, engine/cut.py, engine/join.py),
-hosted files back on the record.
+or a finished video in Creatomate's place (engine/film.py, on the farm only), hosted files back on the record.
 
 Job-record mode (GitHub Actions, .github/workflows/media.yml):
     media_job.py --job recXXXXXXXXXXXXXX --base appXXXXXXXXXXXXXX --table tblXXXXXXXXXXXXXX --field fldXXXXXXXXXXXXXX --key mix
@@ -24,7 +24,8 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
      or grid body ({grid: 1, src, t, …} → a sheet of small grey cells, a png, engine/grid.py, 2026-12-24: all grids of a batch are
      drawn from one pass over each video)
      or cut body ({cut: 1, source, fps, width, height, video, audio, level?} → the video cut shorter, engine/cut.py, 2026-12-24)
-     or join body ({join: 1, fps, width, height, parts, level?} → parts of several videos as one, engine/join.py, 2026-12-25);
+     or join body ({join: 1, fps, width, height, parts, level?} → parts of several videos as one, engine/join.py, 2026-12-25)
+     or film body ({film: 1, …a Creatomate video body…, against?} → that video, engine/film.py, 2026-12-25: refused on a machine without its drawing packages);
      k = the caller's own id of the item (a number or a short word, unique in the batch); the sources are downloaded once.
 The worker answers in the same object (the other keys of the field and of the job stay):
     state  running -> one of
@@ -37,7 +38,7 @@ The worker answers in the same object (the other keys of the field and of the jo
                     a lift item adds lift: {ok, pages, frames, plates, done, …} and lines as above; its out is a video only when lift.ok
                     a level item adds level: {ok, changed, from, to, peak, gain}; its out is a video only when changed is true
                     a tiles item adds tiles: {ok, n, rows, sound?}, a cut item cut: {ok, frames, joins, worst, level?}, a join item join: {ok, frames,
-                    parts, worst, level?}: ok false → its out is that JSON
+                    parts, worst, level?}, a film item film: {ok, frames, worst, parts, secs, like?}: ok false → its out is that JSON
            refused  a body asks for something the engines do not do as Creatomate does: why (the caller renders it there);
                     a batch is refused whole, before anything is downloaded
            failed   an error: step, error
@@ -57,6 +58,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'engine'))
 sys.path.insert(0, HERE)
 import audiomix                                   # noqa: E402
 import cut                                        # noqa: E402
+import film                                       # noqa: E402
 import gaps                                       # noqa: E402
 import grid                                       # noqa: E402
 import sweep                                      # noqa: E402
@@ -155,7 +157,7 @@ REFUSED = (audiomix.Refused, stills.Refused)
 
 
 def batch_plan(job):
-    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'lines' | 'lift' | 'cut' | 'join' | 'tiles' | 'level' | 'grid' | 'mix', body)]. Raises Refused."""
+    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'lines' | 'lift' | 'cut' | 'join' | 'film' | 'tiles' | 'level' | 'grid' | 'mix', body)]. Raises Refused."""
     items = job.get('items')
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         raise audiomix.Refused(f'a batch needs 1-{MAX_ITEMS} items')
@@ -192,6 +194,9 @@ def batch_plan(job):
             elif join.is_join(body):
                 join.plan(body)
                 out.append((k, 'join', body))
+            elif film.is_film(body):
+                film.plan(body)
+                out.append((k, 'film', body))
             elif tiles.is_tiles(body):
                 tiles.plan(body)
                 out.append((k, 'tiles', body))
@@ -215,7 +220,7 @@ def batch_plan(job):
 def run_batch(job, rec, a, W, res):
     plans = batch_plan(job)               # refuse before downloading anything
     links = lambda kind, b: ([b['source']] if kind in ('heal', 'gaps', 'lines', 'lift', 'cut', 'tiles', 'level') else sweep.sources(b) if kind == 'sweep'
-                             else join.sources(b) if kind == 'join' else b['src'] if kind == 'grid' else [e['source'] for e in b['elements']])
+                             else join.sources(b) if kind == 'join' else film.sources(b) if kind == 'film' else b['src'] if kind == 'grid' else [e['source'] for e in b['elements']])
     srcs = list(dict.fromkeys(u for _, kind, b in plans for u in links(kind, b)))
     step(f'download {len(srcs)} sources')
     t1 = time.time()
@@ -279,6 +284,11 @@ def run_batch(job, rec, a, W, res):
             r = join.render_safe(body, files, os.path.join(W, f'item{n}'))
             path, mime = r['path'], r['mime']
             say(f'join {"ok" if r["join"]["ok"] else "not made"}, {r["join"].get("frames") or 0} frames, {time.time() - t2:.0f} s')
+        elif kind == 'film':
+            t2 = time.time()
+            r = film.render_safe(body, files, os.path.join(W, f'item{n}'))
+            path, mime = r['path'], r['mime']
+            say(f'film {"ok" if r["film"]["ok"] else "not made"}, {r["film"].get("frames") or 0} frames, {time.time() - t2:.0f} s')
         elif kind == 'tiles':
             t2 = time.time()
             r = tiles.render_safe(body, files, os.path.join(W, f'item{n}'))
@@ -309,7 +319,7 @@ def run_batch(job, rec, a, W, res):
             urls = list(ex.map(up, made))
     else:
         urls = [m[1] for m in made]
-    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'heal', 'gaps', 'sweep', 'lines', 'lift', 'cut', 'join', 'tiles', 'level')
+    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'heal', 'gaps', 'sweep', 'lines', 'lift', 'cut', 'join', 'film', 'tiles', 'level')
     res['outs'] = [{'k': k, 'out': u, **{x: r[x] for x in keep if x in r}} for (k, _, _, r), u in zip(made, urls)]
     res['renders'] = len(made)
 

@@ -3,7 +3,7 @@
 name: farm
 on:
   push:
-    paths: [farm/**, requirements.txt, engine/sweep.py, engine/vidloc.py, .github/workflows/farm.yml]
+    paths: [farm/**, requirements.txt, engine/film.py, engine/sweep.py, engine/vidloc.py, tests/test_film.py, .github/workflows/farm.yml]
 permissions:
   contents: read
 jobs:
