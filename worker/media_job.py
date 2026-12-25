@@ -66,7 +66,7 @@ import lines                                      # noqa: E402
 import stills                                     # noqa: E402
 import tiles                                      # noqa: E402
 import run_job                                    # noqa: E402
-from run_job import say, step, http               # noqa: E402
+from run_job import say, step, http, host         # noqa: E402
 
 ID = {'job': r'rec[A-Za-z0-9]{14}', 'base': r'app[A-Za-z0-9]{14}', 'table': r'tbl[A-Za-z0-9]{14}', 'field': r'fld[A-Za-z0-9]{14}',
       'key': r'[A-Za-z][A-Za-z0-9]{0,30}'}
@@ -118,17 +118,6 @@ class Job:
             raise RuntimeError('the job field would pass Airtable\'s 100k limit')
         http('PATCH', self.url, {'fields': {self.field: text}}, headers=self.h)
         return j
-
-
-def host(path, name, mime):
-    """fal storage, one PUT (same as endcard_job.host)."""
-    key = {'Authorization': 'Key ' + os.environ['FAL_KEY']}
-    up = http('POST', 'https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3',
-              {'content_type': mime, 'file_name': name}, headers=key)
-    with open(path, 'rb') as f:
-        data = f.read()
-    http('PUT', up['upload_url'], data, headers={'Content-Type': mime}, timeout=600)
-    return up['file_url']
 
 
 def fetch_all(urls, folder, workers=8, tries=3):
