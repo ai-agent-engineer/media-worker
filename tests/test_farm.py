@@ -52,7 +52,9 @@ class Farm(unittest.TestCase):
     def test_the_machine_holds_what_the_jobs_install_by_themselves_elsewhere(self):
         sys.path.insert(0, str(ROOT / 'engine'))
         import sweep
-        self.assertEqual(sorted(sweep.READER), sorted(x for f in ('requirements.txt', 'farm/requirements.txt') for x in text(f).split('\n') if x and not x.startswith('#')))
+        held = [x for f in ('requirements.txt', 'farm/requirements.txt') for x in text(f).split('\n') if x and not x.startswith('#')]
+        drawing = [x for x in held if x.split('==')[0] in ('skia-python', 'uharfbuzz')]                                                # engine/film.py runs here only
+        self.assertEqual((sorted(sweep.READER), len(drawing)), (sorted(set(held) - set(drawing)), 2))
         browser = re.findall(r'playwright(?::v|@)([\d.]+)', text('farm/Dockerfile') + text('.github/workflows/loc.yml'))
         self.assertEqual((len(browser), len(set(browser))), (3, 1))
 

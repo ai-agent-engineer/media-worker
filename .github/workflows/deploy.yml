@@ -1,4 +1,4 @@
-# main → the farm (farm/README.md): after the tests of a push to main are green, that commit is what the farm runs. The keys of the jobs go along from this
+# main → the farm (farm/README.md): after the tests of a push to main are green (test.yml and farm.yml), that commit is what the farm runs. The keys of the jobs go along from this
 # repository's secrets, so they are typed in one place. Without a farm (no MODAL_TOKEN_ID) nothing happens.
 name: deploy
 on:
@@ -8,6 +8,7 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: deploy
   cancel-in-progress: false
@@ -23,6 +24,18 @@ jobs:
       - name: is there a farm
         id: farm
         run: if [ -n "$MODAL_TOKEN_ID" ]; then echo "there=yes" >>"$GITHUB_OUTPUT"; else echo "no MODAL_TOKEN_ID in the repository's secrets, nothing to deploy to"; fi
+      # farm.yml builds the machine and is the only one that tries engine/film.py. No run of it for this commit = nothing it is made of has changed
+      - name: the tests on the farm's machine
+        if: steps.farm.outputs.there
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          for i in $(seq 60); do
+            said=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/farm.yml/runs?head_sha=$SHA&branch=main&event=push" --jq '.workflow_runs[0] | if . == null then "none" elif .status == "completed" then .conclusion else "wait" end')
+            case "$said" in none | success) echo "farm: $said"; exit 0 ;; wait) sleep 20 ;; *) echo "farm: $said, not deployed"; exit 1 ;; esac
+          done
+          echo 'farm: no end in 20 minutes, not deployed'; exit 1
       - uses: actions/checkout@v5
         if: steps.farm.outputs.there
         with:

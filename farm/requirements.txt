@@ -1,3 +1,6 @@
 # the text reader of engine/sweep.py, lines.py and lift.py: the versions of sweep.READER (tests/test_farm.py compares them)
 rapidocr==3.10.1
 onnxruntime==1.32.0
+# what engine/film.py draws with; no lane on GitHub installs them, so a film is drawn here or not at all
+skia-python==144.1
+uharfbuzz==0.57.0
