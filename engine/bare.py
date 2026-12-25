@@ -18,7 +18,11 @@ The pixels of the letters and their line come from the frames beside, lift.Fill,
 Letters with a shadow and no line (2026-12-25: one original in nine): where the first search explains less than most of the lines in the captions' size (`few`: a
 screen full of round buttons gave it seven "captions"), a second one takes a white piece for a letter when the ring round it is only darker than white, on the rows of the captions' own size (`SOFT`). That says less about a piece, so the rows, the type's height
 and the middle must hold as before, and what tells in the end is the same sum: the shadow's shape is fitted on the pairs of frames with and without a page
-(`cast_of`), and when the picture without its page is not the one beside, nothing is touched. The look that explains clearly more of the lines wins; one that explains few is refused."""
+(`cast_of`), and when the picture without its page is not the one beside, nothing is touched. The look that explains clearly more of the lines wins; one that explains few is refused.
+
+Words in another colour (2026-12-25: one original in eleven has a yellow, gold or pink word beside the white ones): the colours are read off the captions' own rows (`inks_of`) and
+the same search runs once more with them (`coloured`). Such a look must explain nearly every line and leave next to nothing beside: gold letters that are thin and come out of
+a blur left pieces of themselves on every page, and there the white words stay as well."""
 import collections, functools, math
 
 import numpy as np
@@ -32,6 +36,8 @@ GAP, BY = 0.9, 0.5                  # between two letters of a line there is les
 MIDDLE = 0.6                        # heights the middle of a line may be off the middle of all
 FAR, ROOM = 20, 0.35                # pixels at 1080 from the letters: up to where their line is looked for; seconds round a line's time in which it is looked for
 SAME, HOLDS = 0.9, 0.8              # two frames show one page when their letters share so much; and it stands on a frame beside its own while so much of them is white there and so much of the ring round them black
+SOON = 0.2                          # seconds: a line that grows word by word may be lost from sight for so long before it goes on
+SHOWN = 8                           # grey levels the picture right round letters is darker than they are, at the least
 OFTEN = 0.3                         # a pixel that is white on this share of a page's frames is of its letters
 ROWS = 3                            # rows (pixels at 1080) two lines' feet may be apart and stand on the same ones
 REACH = 90                          # pixels at 1080: how far a shadow is looked for
@@ -41,6 +47,7 @@ DEEP = 0.42                         # a shadow that takes more than this leaves 
 SOFT = 45, 20                       # grey levels under white: the ring round a letter that has only a shadow is darker than that, the letter itself is lighter than this
 OWN = 0.7                           # of the captions' height: a line that was read less tall is no caption (fine print has the same letters, small)
 MANY, SURELY, MORE = 0.3, 0.7, 1.3    # the share of the lines in the captions' size that a look has to explain; with so much the other one is not tried; and that wins with so many times more
+PURE, WHOLE = 0.005, 0.9             # the same share where letters have a colour, and the share of the lines such a look has to explain: thin gold ones that come out of a blur had 0.009 to 0.042 and 0.7 to 0.9, the ones that go cleanly 0.002 at most and all
 TRIED = 6000                        # pixels of a pair of frames on which a shadow is tried, half of them right beside the letters
 HARD, HARDEST = 0.93, 9             # the picture beside a letter has less than this of its light when a second, hard shadow stands there, so many pixels at 1080 far at most
 OFF, MOST = 10, 0.06                # grey levels the picture without its page may be off, and on which share of the pixels round the letters
@@ -53,6 +60,26 @@ def pieces(F, V, y0, y1, k, cv2):
     w = Y >= V['hi'] - V.get('white', WHITE)
     for P in F[1:]:
         w &= np.repeat(np.repeat(np.abs(P[y0 // 2:y1 // 2].astype(np.int16) - 128) <= TINT, 2, 0), 2, 1)
+    lab, st, black, weak = ringed(Y, w, V['hi'], V, k, cv2)
+    for ink in V.get('inks', ()):
+        lab_, *more = ringed(Y, in_ink([Y] + [P[y0 // 2:y1 // 2] for P in F[1:]], ink, V.get('white', WHITE)), ink[0], V, k, cv2)
+        lab = np.where((lab == 0) & (lab_ > 0), lab_ + len(st) - 1, lab)
+        st, black, weak = (np.concatenate([z, m[1:]]) for z, m in zip((st, black, weak), more))
+    return lab, st, black, weak
+
+
+def in_ink(F, ink, low):
+    """Where the picture F = (Y, U, V) has this colour. Its edges have less of it, for the colour is stored at half size"""
+    y, *c = ink
+    d = [np.repeat(np.repeat(P.astype(np.float32) - 128, 2, 0), 2, 1) for P in F[1:]]
+    u, v = c[0] - 128, c[1] - 128
+    n = math.hypot(u, v)
+    along, across = (d[0] * u + d[1] * v) / n, np.abs(d[0] * v - d[1] * u) / n
+    return (F[0] >= y - low) & (F[0] <= y + WHITE) & (along >= 0.5 * n) & (along <= 1.5 * n) & (across <= TINT)
+
+
+def ringed(Y, w, top, V, k, cv2):
+    """What pieces() tells, of the pieces w of one colour; top = how light that is"""
     w = w.astype(np.uint8)
     n, lab, st, _ = cv2.connectedComponentsWithStats(w, connectivity=8)
     if n < 2:
@@ -63,8 +90,49 @@ def pieces(F, V, y0, y1, k, cv2):
     ring = (far > NEAR * k) & (far <= UPTO * k)
     of = name[near[ring]]
     share = lambda level: np.bincount(of, Y[ring] <= level, n) / np.maximum(1, np.bincount(of, minlength=n))
-    black = share(V.get('ring', V['lo'] + BLACK))
-    return lab, st, black, share(V['hi'] - V['white'] - 8) if 'white' in V else black
+    if 'white' not in V:
+        black = share(V['lo'] + BLACK)
+        return lab, st, black, black
+    return lab, st, share(top - SOFT[0]), share(top - V['white'] - 8)
+
+
+def inks_of(F, V, lines, top, k, cv2):
+    """The colours the captions' letters have beside white -> [(Y, U, V), ...], two at most. On the rows that were read: a flat colour whose pieces are as tall as letters and
+    have the ring a caption's letters have, and which comes again on other lines"""
+    fps, X, Y = V['fps'], V['w'] / 1000, V['h'] / 1000
+    read = [(l[0], l[1], l[2] * X, l[3] * X, l[4] * Y - top, l[5] * Y - top) for l in own(lines)]
+    seen, asked = [], read[::len(read) // 60 + 1]
+    for a, b, x0, x1, y0, y1 in asked:
+        f, h = F[min(len(F) - 1, int((a + b) / 2 * fps))], y1 - y0
+        t, u = max(0, int(y0 - 0.3 * h)) // 2 * 2, min(len(f[0]), int(y1 + 0.3 * h) + 2) // 2 * 2
+        l, r = max(0, int(x0 - h)) // 2 * 2, min(V['w'], int(x1 + h) + 2) // 2 * 2
+        if u - t < 8 or r - l < 8:
+            continue
+        z = [f[0][t:u, l:r]] + [P[t // 2:u // 2, l // 2:r // 2] for P in f[1:]]
+        flat = np.stack([z[0]] + [np.repeat(np.repeat(P, 2, 0), 2, 1) for P in z[1:]], -1).reshape(-1, 3).astype(int)
+        flat = flat[(flat[:, 0] > V['lo'] + 60) & (np.hypot(flat[:, 1] - 128, flat[:, 2] - 128) > 1.3 * TINT)]
+        mine = []
+        for _ in range(3):
+            if len(flat) < 0.02 * z[0].size:
+                break
+            bins, n = np.unique(flat // (12, 8, 8), axis=0, return_counts=True)
+            at = (bins[n.argmax()] + 0.5) * (12, 8, 8)
+            ink = tuple(np.median(flat[(np.abs(flat - at) <= (18, 10, 10)).all(1)], 0).astype(int).tolist())
+            flat = flat[(np.abs(flat - ink) > (WHITE, TINT, TINT)).any(1)]
+            _, st, ring, _ = ringed(z[0], in_ink(z, ink, V.get('white', WHITE)), ink[0], V, k, cv2)
+            ok = (ring >= RINGED) & (st[:, 3] >= 0.35 * h) & (st[:, 3] <= 1.3 * h) & (st[:, 2] <= 1.6 * h)
+            ok[0] = False
+            if ok.sum() > 1 and st[ok, 4].sum() >= 0.6 * st[1:, 4].sum():
+                mine.append(ink)
+        seen += mine
+    out = []
+    while seen and len(out) < 2:
+        near = max(([i for i in seen if all(abs(p - q) <= d for p, q, d in zip(i, j, (20, 10, 10)))] for j in seen), key=len)
+        if len(near) < max(2, 0.05 * len(asked)):
+            break
+        out.append(tuple(np.median(near, 0).astype(int).tolist()))
+        seen = [i for i in seen if i not in near]
+    return out
 
 
 def lines_on(F, V, rows, tall, k, cv2):
@@ -434,7 +502,8 @@ def hard_of(F, V, pairs, shade, k, cv2):
                 break
             end += 1
         out.append(float(end - 1) if end > max(3, int(3 * k)) else float(k))
-    return out
+    # (a shadow reaches nearly as far in the directions beside its own: one alone is the picture's own dark)
+    return [min(r, 1.3 * float(np.median((out[w - 1], r, out[(w + 1) % WAYS]))) + k) for w, r in enumerate(out)]
 
 
 def off_by(F, V, pairs, wide, shade, k, cv2):
@@ -486,9 +555,32 @@ def pages_of(F, V, lines, top, k, cv2, ex):
     central = lambda l: abs((l[0] + l[1]) / 2 - mid) <= MIDDLE * tall
     heads, feet = ([v for n, v in common([l[i] for l in sure if central(l)], ROWS * k) if n >= max(4, 0.01 * len(sure))] for i in (2, 3))
     here = lambda head, foot, room: any(abs(foot - f) <= room for f in feet) or any(abs(head - f) <= room for f in heads)
+    got = [[l for l in on if here(l[2], l[3], ROWS * k)] for on in got]
+    # (a line whose words come one by one stands where the whole one will: beside the middle, on letters the next frame has too)
+    then, since = np.zeros(F[0][0].shape, bool), len(got)
+
+    def grows(l, n):
+        if since - n > SOON * fps or then[l[4]].mean() < HOLDS:
+            return False
+        out = int(UPTO * k) + 2
+        z = slice(max(0, l[2] - out), l[3] + out)
+        rest = then[z].copy()
+        rest[:, l[0]:l[1]] = rest[:l[2] - z.start] = rest[l[3] - z.start:] = False
+        if not rest.any():
+            return True
+        # its other words are not there yet. When it is as light there as they are, on nearly every pixel of theirs, and darker right round them, this is the whole line, of which some letters were lost from
+        # sight over something white
+        here, far = F[n][0][z], cv2.distanceTransform((~rest).astype(np.uint8), cv2.DIST_L2, 5)
+        light = (here[rest] >= F[since][0][z][rest].astype(int) - WHITE).mean() >= 0.95
+        return not light or here[rest].mean() - here[(far > NEAR * k) & (far <= UPTO * k)].mean() < SHOWN
+    for n in range(len(got) - 1, -1, -1):
+        got[n] = [l for l in got[n] if central(l) or grows(l, n)]
+        if got[n]:
+            then, since = np.zeros_like(then), n
+            for l in got[n]:
+                then[l[4]] = True
     pages, last = [], None
-    for n, on in enumerate(got):
-        mine = [l for l in on if central(l) and here(l[2], l[3], ROWS * k)]
+    for n, mine in enumerate(got):
         if not mine:
             last = None
             continue
@@ -538,9 +630,12 @@ def held(F, V, pages, k, cv2):
         far = cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 5)
         ring = (far > NEAR * k) & (far <= UPTO * k)
 
+        own = F[p.on[len(p.on) // 2]][0][z][ink].astype(int)
+        light = np.minimum(V['hi'] - 2 * WHITE, own - WHITE) if 'inks' in V else V['hi'] - 2 * WHITE
+
         def stands(n):
             Y = F[n][0][z]
-            return (Y[ink] >= V['hi'] - 2 * WHITE).mean() >= HOLDS and (Y[ring] <= V.get('ring', V['lo'] + BLACK) + BLACK).mean() >= HOLDS
+            return (Y[ink] >= light).mean() >= HOLDS and (Y[ring] <= V.get('ring', V['lo'] + BLACK) + BLACK).mean() >= HOLDS
         for n, step in ((p.on[0], -1), (p.on[-1], 1)):
             while 0 <= n + step < len(F) and n + step not in whose and stands(n + step):
                 n += step
@@ -560,11 +655,11 @@ def alike(p, at, ink):
 
 def find(F, V, lines, top, k, cv2, ex):
     """The captions without a plate of a video -> ([Page, ...] ready for lift.Fill, what stays: [(from, to, box)], what is told of them); no pages: `why` says why not"""
-    got = _find(F, V, lines, top, k, cv2, ex)
+    got = coloured(F, V, lines, top, k, cv2, ex)
     why, n = few(got, V, lines, top)
     if n >= SURELY:
         return got
-    soft = _find(F, {**V, 'ring': V['hi'] - SOFT[0], 'white': SOFT[1]}, own(lines), top, k, cv2, ex)
+    soft = coloured(F, {**V, 'ring': V['hi'] - SOFT[0], 'white': SOFT[1]}, own(lines), top, k, cv2, ex)
     but, m = few(soft, V, lines, top)
     if not but and (why or m >= MORE * n):
         return soft
@@ -583,6 +678,22 @@ def few(got, V, lines, top):
                        and p.at[0] < (l[2] + l[3]) / 2 * X < p.at[1] and p.at[2] < (l[4] + l[5]) / 2 * Y - top < p.at[3])
     told['of'] = round(sum(any(on(l, p) for p in pages) for l in all_) / max(1, len(all_)), 2)
     return None if told['of'] >= MANY else 'only a few of the captions have this look', told['of']
+
+
+def coloured(F, V, lines, top, k, cv2, ex):
+    """The search for white letters, and once more with the colours other words of these captions have, when lines are left that it does not explain"""
+    got = _find(F, V, lines, top, k, cv2, ex)
+    inks = inks_of(F, V, lines, top, k, cv2) if not got[0] or got[1] else []
+    if not inks:
+        return got
+    more = _find(F, {**V, 'inks': inks}, lines, top, k, cv2, ex)
+    more[2]['inks'] = inks
+    if more[0] and (more[2]['rest'] > PURE or few(more, V, lines, top)[1] < WHOLE):
+        # (the white words of these captions have the look the coloured ones have: only where nearly all lines are white can they go alone)
+        why = {**{q: v for q, v in more[2].items() if q != 'pages'}, 'why': 'something else stands round the letters in a colour'}
+        return got if few(got, V, lines, top)[1] >= SURELY else ([], more[1], why)
+    much = lambda z: sum(len(p.on) for p in z[0])
+    return more if much(more) > much(got) or not got[0] else got
 
 
 def own(lines):
