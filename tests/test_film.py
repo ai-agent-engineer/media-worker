@@ -92,6 +92,8 @@ class Film(unittest.TestCase):
         tc.video(self.src, sound=False)
         for trim, first in ((0.667, 21), (0.666, 20), (2 / 3, 20), (0.7, 21)):
             self.assertEqual([number(f) for f in self.frames(body([clip(1, 0, 1, trim)]), 0, 1, 7)], [first, first + 1, first + 7], trim)
+        b = body([clip(1, 0, 1, 1.067, trim_duration=0.999)], 1)                                        # and its last frame stands when the next is past the trimmed part
+        self.assertEqual([number(f) for f in self.frames(b, 0, 27, 28, 29)], [33, 60, 61, 61])
 
     def test_a_clip_that_begins_just_before_a_frame_begins_there(self):
         """0.765 s is 0.05 of a frame before frame 23: the clip shows its first frame then, not already the next one (22 clips measured)."""

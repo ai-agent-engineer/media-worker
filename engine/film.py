@@ -771,7 +771,7 @@ def lay(els, w0, w1, shift, total, fd, B):
                 if not 0.1 <= speed <= 10 or number(e.get('trim_duration', d * speed), name(e) + ' trim_duration') < (math.ceil(d * B.fps - 1e-6) - 1) / B.fps * speed - 1e-3:
                     raise Refused(f'{name(e)}: speed or trim_duration')      # its last frame would lie beyond its trimmed part: it would vanish on the way
                 yuv(e.get('color_overlay') or '#000'), B.px(e.get('blur'), 1)
-                sub.append(Layer(t0, t1, f, functools.partial(Clip, B, e, box), (e['source'], t, trim, speed, box)))
+                sub.append(Layer(t0, t1, f, functools.partial(Clip, B, e, box), (e['source'], t, trim, speed, trim + float(e.get('trim_duration', 1e6)), box)))
             else:
                 for p0, p1, txt in pages(e, d) if e['type'] == 'text' else [(0.0, d, None)]:
                     for q0, q1, now in stands(e, d):
@@ -845,20 +845,22 @@ def wanted(clip, s, T, fps):
     """Which frame of its source a clip shows at the moment T of the film, None past its end. The first one is found by trim_start, strictly: 14.167 is past the frame of
     14.16667 (four clips of four). It goes on when a whole frame of the film has gone by since the clip began, never by a part of one: `time` is cut to a millisecond, or
     stands between two frames. n whole frames later a clip shows the source's first frame at or after n / fps from there; one at another speed is a strip of frames of its
-    own, counted from the frame that stood at trim_start, n steps of `speed` on."""
-    _, t, trim, speed, _ = clip
+    own, counted from the frame that stood at trim_start, n steps of `speed` on. The last frame of the trimmed part stands until the clip is over."""
+    _, t, trim, speed, until, _ = clip
     ts, first = s['ts'], at_or_after(s['ts'], trim, 1e-4)
     if first is None:
         return None
+    last = max(first, bisect.bisect_right(ts, math.floor(until * 1000 + 1e-6) / 1000 + 1e-4) - 1)
     n = max(0, math.floor(round(T * fps) - t * fps + 0.02))
     if speed == 1:
-        return at_or_after(ts, ts[first] + n / fps)
+        i = at_or_after(ts, ts[first] + n / fps)
+        return i if i is None else min(i, last)
     stood = first if first == 0 or ts[first] - trim < 1e-3 else first - 1
     at = ts[stood] + n / fps * speed
     i = at_or_after(ts, at)
     if i is None and at < ts[-1] + 0.1:                     # the last frame stands until the next one would come
         i = len(ts) - 1
-    return None if i is None else max(first, i)
+    return None if i is None else min(max(first, i), last)
 
 
 class Reader:
