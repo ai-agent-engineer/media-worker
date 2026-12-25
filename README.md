@@ -114,6 +114,7 @@ come from the same page.
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
 | `engine/lift.py` | a batch item too: captions on a see-through plate taken off a video, the plate by its own sum, the letters from the frames beside (below) |
 | `engine/fineprint.py`, `engine/heal.py` | part of the lift: the fine print (the legal line) goes off the whole video in the same pass, letter by letter (below) |
+| `engine/scroll.py` | part of the lift: how far the screen of an app has been scrolled on each frame, so that what a caption hides is taken from where the page has moved on (below) |
 | `engine/title.py` | part of the lift too: titles on a calm ground go off in the same pass, stroke by stroke, so that nothing beside them changes (below) |
 | `engine/level.py` | a batch item and a function for the other engines: a finished video at one loudness, its picture copied (below) |
 | `engine/tiles.py` | a batch item too: chosen frames of a video, very small and side by side, in one picture (below) |
@@ -440,7 +441,7 @@ for a second between two of them; this looks six times a second.
 An eraser that redraws the picture where it finds letters did not find them on a dark plate that lets a fifth of the picture through, or took the
 words and left the plate, or painted other hands. Such a plate hides nothing: inside it stands `through` x the picture + a constant.
 - **In:** `bands` as for `lines`; an upright 8 bit 4:2:0 video with a steady frame rate, at most 150 s. `keep: [[from, to], …]` (optional): seconds
-  that stay as they are, for shots the caller does not show from this file (a scrolling app screen gives the letters no frame to be filled from).
+  that stay as they are, for shots the caller does not show from this file.
 - **Out:** the video without those captions (H.264, no sound, same size, rate and number of frames) and `lift: {ok, pages, frames, plates, done, opaque,
   unclear, dense, …}`, with `lines` beside it: this item reads the bands first. Nothing to take off, or it could not be done: `lift: {ok: false, why}`, the
   file is that JSON, `lines` are there all the same.
@@ -450,7 +451,11 @@ words and left the plate, or painted other hands. Such a plate hides nothing: in
   plates (thick ones with a thick outline: `dense`) stay for the eraser: too much would have to be painted. Common ones hide 28-43 %.
 - **Measured on 21 of the caller's sources:** black plates let exactly 20 or 40 % through, one is dark grey, one blue; the middle of a video's plates
   agrees to 1-3 pixels, the constant to a part of a level.
-- **What stays visible:** scraps where a hand moves fast under big letters, smooth patches where an app scrolls under them and no frame shows the place.
+- **The screen of an app that is scrolled** (`engine/scroll.py`, 2026-12-25) hides whole words and things under three lines of a caption, and no frame beside shows them at
+  the same place. But a page moves as one piece: its edges, without those that stand still over it (fine print, a header), agree on one number of rows from frame to
+  frame. A letter's pixels then come from a frame up to 5 s away on which the page stands higher or lower, exact to a part of a row. A quick flick is no cut. It is a page
+  when it moves by 150 rows or more in one piece: the camera of 20 videos made 130 at most, a scrolled app makes 170 to 3000. Everything else goes as before.
+- **What stays visible:** scraps where a hand moves fast under big letters, smooth patches where a page under them is seen on no other frame.
   Lay a new caption on the same spot, as the caller does, and little of it is seen.
 - **Speed:** 1-2 minutes for 30-45 s of video on four free cores, the reading apart; at most 420 s in all, then `{ok: false}`.
 
