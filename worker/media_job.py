@@ -30,7 +30,8 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
 The worker answers in the same object (the other keys of the field and of the job stay):
     state  running -> one of
            done     mix: out = hosted WAV (48 kHz stereo), seconds, bytes, peakDb, rmsDb, gainDb
-                    batch: outs = [{k, out, format, bytes, …}] in the items' order, renders = how many;
+                    batch: outs = [{k, out, format, bytes, …}] in the items' order, renders = how many; a still adds sha (its bytes' SHA-1, 16 signs:
+                    the caller knows an unchanged picture without loading it);
                     a heal item adds heal: {ok: true, where and when the strip goes} or {ok: false, why} (its out is then that JSON)
                     a gaps item adds gaps: {ok, n, fps, found}; its out is a video only when something was found and mended
                     a sweep item adds sweep: {ok, n, moments, read, words}; its out is a picture only when words were found
@@ -248,6 +249,7 @@ def run_batch(job, rec, a, W, res):
             path = os.path.join(W, f'item{n}.{body["output_format"]}')
             r = stills.render(body, files, path, info)
             mime = 'image/png' if body['output_format'] == 'png' else 'image/jpeg'
+            r['sha'] = hashlib.sha1(open(path, 'rb').read()).hexdigest()[:16]     # the same picture = the same word, whatever its address
         elif kind == 'heal':
             t2 = time.time()
             base = os.path.join(W, f'item{n}')
@@ -319,7 +321,7 @@ def run_batch(job, rec, a, W, res):
             urls = list(ex.map(up, made))
     else:
         urls = [m[1] for m in made]
-    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'heal', 'gaps', 'sweep', 'lines', 'lift', 'cut', 'join', 'film', 'tiles', 'level')
+    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'sha', 'heal', 'gaps', 'sweep', 'lines', 'lift', 'cut', 'join', 'film', 'tiles', 'level')
     res['outs'] = [{'k': k, 'out': u, **{x: r[x] for x in keep if x in r}} for (k, _, _, r), u in zip(made, urls)]
     res['renders'] = len(made)
 
