@@ -6,6 +6,8 @@ or a finished video in Creatomate's place (engine/film.py, on the farm only), ho
 Job-record mode (GitHub Actions, .github/workflows/media.yml):
     media_job.py --job recXXXXXXXXXXXXXX --base appXXXXXXXXXXXXXX --table tblXXXXXXXXXXXXXX --field fldXXXXXXXXXXXXXX --key mix
     env AIRTABLE_TOKEN (read + write that one field of the record), FAL_KEY (hosting)
+Without a record (the farm's second door, farm/README.md): the job comes in one file, the same answer goes into another
+    media_job.py --body JOB.json --answer ANSWER.json --work DIR          env FAL_KEY (hosting)
 Local mode (no record, no upload):
     media_job.py --body BODY.json [--files URL_TO_PATH.json] --work DIR [--out MIX.wav]     (a batch writes its files in --work)
 
@@ -133,6 +135,22 @@ class Job:
             raise RuntimeError('the job field would pass Airtable\'s 100k limit')
         http('PATCH', self.url, {'fields': {self.field: text}}, headers=self.h)
         return j
+
+
+class Alone:
+    """A job without a record: it comes in one file, what a record would get goes into another. No such file at the end = this program died."""
+    def __init__(self, asks, says):
+        self.asks, self.says, self.said = asks, says, {}
+
+    def take(self):
+        with open(self.asks) as f:
+            return json.load(f), True
+
+    def write(self, upd, fresh=False, drop=False):
+        self.said.update(upd)
+        if drop:                          # the answer
+            with open(self.says, 'w') as f:
+                json.dump(self.said, f)
 
 
 def fetch_all(urls, folder, workers=8, tries=3):
@@ -367,6 +385,7 @@ def main():
     for k in ID:
         ap.add_argument('--' + k)
     ap.add_argument('--body', help='local mode: a JSON file with the body (or a whole job {kind, body} / {kind: batch, items})')
+    ap.add_argument('--answer', help='with --body: a job without a record, its files are hosted and its answer goes into this file')
     ap.add_argument('--files', help='local mode: a JSON map source URL -> local file (no downloads)')
     ap.add_argument('--out', help='local mode: where to write the WAV of a mix')
     ap.add_argument('--work', default=os.environ.get('RUNNER_TEMP', '/tmp') + '/media')
@@ -380,6 +399,8 @@ def main():
             if not re.fullmatch(rx, getattr(a, k) or ''):
                 sys.exit(f'bad --{k}')
         rec = Job(a.base, a.table, a.job, a.field, a.key)
+    elif a.answer:
+        rec, a.job, a.key = Alone(a.body, a.answer), 'job', 'alone'
     t0 = time.time()
     res = {}
     try:

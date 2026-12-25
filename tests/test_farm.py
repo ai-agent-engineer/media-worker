@@ -8,6 +8,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HERE = all(importlib.util.find_spec(m) for m in ('modal', 'fastapi', 'httpx'))
 if HERE:
     from fastapi.testclient import TestClient
+    from modal._serialization import serialize_data_format
+    from modal.client import _Client
+    from modal_proto import api_pb2
     sys.path.insert(0, str(ROOT / 'farm'))
     import app as farm
 
@@ -81,6 +84,55 @@ class Farm(unittest.TestCase):
                 got = self.run_here(lane, '')
                 self.assertEqual(got.pop('argv')[:-2], [x for k in names for x in (f'--{k}', IDS[k])])
                 self.assertEqual(got, {'run': 'fc-1', 'key': 'k', 'cores': 1, 'empty': True})
+
+    def test_a_job_of_no_record_is_taken_and_its_answer_fetched_by_its_number(self):
+        job, asked = {'v': 1, 'kind': 'batch', 'items': [{'k': 1, 'body': {}}]}, []
+
+        async def spawn(sent, given):
+            asked.append((abs(time.time() - sent) < 5, given))
+            return mock.Mock(object_id='fc-0123456789abcdef')
+
+        def fetched(status=None, unfinished=0, gives=None):
+            """What GET /jobs/… answers when Modal's server says this of the call. The client between the two is the real one: which error it makes of what is its own affair."""
+            async def outputs(request, **_):
+                self.assertEqual((request.function_call_id, request.timeout), ('fc-0123456789abcdef', 0))
+                data = {'data': serialize_data_format(gives, api_pb2.DATA_FORMAT_CBOR)} if status == 'SUCCESS' else {'exception': 'x'}
+                item = [api_pb2.FunctionGetOutputsItem(result=api_pb2.GenericResult(status=f'GENERIC_STATUS_{status or "UNSPECIFIED"}', **data), data_format=api_pb2.DATA_FORMAT_CBOR)]
+                return api_pb2.FunctionGetOutputsResponse(outputs=item if status else [], num_unfinished_inputs=unfinished)
+            client = object.__new__(_Client)
+            client.__dict__.update(_closed=False, _control_plane_stub=mock.Mock(FunctionGetOutputs=outputs))
+            with mock.patch.object(_Client, '_client_from_env', client):
+                r = web.get('/jobs/fc-0123456789abcdef')
+            return r.status_code, r.json().get('state'), r.json().get('step')
+        with mock.patch.object(farm, 'alone', mock.Mock(spawn=mock.Mock(aio=spawn))):
+            web = TestClient(farm.door.local())
+            r = web.post('/jobs', json=job)
+            self.assertEqual((r.status_code, r.json(), asked), (202, {'id': 'fc-0123456789abcdef'}, [(True, job)]))
+            for wrong in ({}, {'kind': 'batch', 'items': []}, {'v': 1, 'kind': 'batch'}, {'v': 1, 'kind': 'mix', 'items': []}, {'v': 1, 'kind': 'loc', 'body': {}}, [job], 'x'):
+                self.assertEqual((web.post('/jobs', json=wrong).status_code, len(asked)), (422, 1), wrong)
+        self.assertEqual(fetched(unfinished=1), (202, 'running', None))
+        self.assertEqual(fetched('SUCCESS', gives={'state': 'done', 'outs': []}), (200, 'done', None))
+        self.assertEqual(fetched('SUCCESS', gives={'state': 'failed', 'step': 'download 1 sources'}), (200, 'failed', 'download 1 sources'))
+        self.assertEqual([fetched(x) for x in ('TIMEOUT', 'FAILURE', 'TERMINATED', 'INTERNAL_FAILURE')], [(200, 'failed', 'time')] + [(200, 'failed', 'machine')] * 3)
+        self.assertEqual([fetched(), fetched('SUCCESS')], [(404, None, None)] * 2)          # kept no longer; the call of a record's job, which gives nothing back
+        self.assertEqual([web.get(f'/jobs/{x}').status_code for x in ('fc-1', 'ap-0123456789abcdef', 'fc-0123456789abcde%0a')], [404] * 3)
+
+    def test_the_answer_of_a_job_of_no_record_comes_back_a_failed_one_too(self):
+        job = {'v': 1, 'kind': 'batch', 'items': []}
+        script = """import json, os, sys
+a = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+said = {'state': 'failed', 'job': json.load(open(a['--body'])), 'keys': [k for k in ('FAL_KEY', 'AIRTABLE_TOKEN') if k in os.environ], 'run': os.environ['GITHUB_RUN_ID']}
+json.dump(said, open(a['--answer'], 'w'))
+sys.exit(1)"""
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {'FAL_KEY': 'k', 'AIRTABLE_TOKEN': 't'}), \
+                mock.patch.object(farm.modal, 'current_function_call_id', lambda: 'fc-1'), mock.patch.object(farm.os, 'sched_setaffinity'):
+            (pathlib.Path(root) / 'worker').mkdir()
+            (pathlib.Path(root) / 'worker/media_job.py').write_text(script)
+            self.assertEqual(farm.answer(time.time(), job, root), {'state': 'failed', 'job': job, 'keys': ['FAL_KEY'], 'run': 'fc-1'})
+            self.assertEqual(farm.answer(time.time() - farm.LATE - 1, job, root)['step'], 'start')
+            (pathlib.Path(root) / 'worker/media_job.py').write_text('raise SystemExit(1)')
+            with self.assertRaises(FileNotFoundError):
+                farm.answer(time.time(), job, root)
 
     def test_a_failed_job_turns_the_call_red_and_an_old_one_is_not_started(self):
         with self.assertRaises(farm.subprocess.CalledProcessError):
