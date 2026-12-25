@@ -2,7 +2,7 @@
 The record is a dict here and the engines are stubs: no media files, no network.
 
     python -m unittest discover -s tests"""
-import contextlib, io, json, os, sys, tempfile, unittest
+import contextlib, glob, io, json, os, re, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -191,6 +191,41 @@ class Loc(unittest.TestCase):
             self.assertEqual((options['locPlay']['state'], options['deliverUrl'], status), ('done', self.JOB['out'], 'Queued'))
         done = {**self.JOB, 'state': 'done', 'run': '7'}
         self.assertEqual(self.run_job(done), ({'locPlay': done, 'deliverUrl': 'https://files.example/old'}, None))
+
+
+class Start(unittest.TestCase):
+    """A workflow installs its packages and starts one worker, which imports every engine it may need. 2026-12-25: `import cv2` at the top of one engine ended every job of
+    media.yml before it began, for that machine has numpy alone, and all tests were green, for test.yml installs more."""
+    PACKAGES = {'numpy': 'numpy', 'opencv-python-headless': 'cv2', 'pillow': 'PIL'}
+    BARE = """
+import importlib, os, sys
+root, worker, *have = sys.argv[1:]
+class Bare:
+    def find_spec(name, path=None, target=None):
+        top = name.split('.')[0]
+        if top not in sys.stdlib_module_names and top not in have and not any(os.path.exists(os.path.join(root, d, top + '.py')) for d in ('engine', 'worker')):
+            raise ModuleNotFoundError(f'No module named {name!r}', name=name)
+sys.meta_path.insert(0, Bare)
+sys.path.insert(0, os.path.join(root, 'worker'))
+importlib.import_module(worker)
+"""
+
+    @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, '.github', 'workflows')), 'the farm: one machine with every package, and no workflows on it')
+    def test_every_worker_starts_with_what_its_workflow_installs(self):
+        read, seen = lambda *p: open(os.path.join(ROOT, *p), encoding='utf-8').read(), []
+        for path in sorted(glob.glob(os.path.join(ROOT, '.github', 'workflows', '*.yml'))):
+            text = read(path)
+            worker = re.search(r'python3 worker/(\w+)\.py', text)
+            if not worker:
+                continue
+            asked = '\n'.join(re.findall(r'pip install (.+)', text))
+            asked += '\n' + read('requirements.txt') if '-r requirements.txt' in asked else ''
+            have = [module for package, module in self.PACKAGES.items() if re.search(rf'(?<![\w-]){package}==', asked)]
+            with self.subTest(os.path.basename(path), have=have):
+                r = subprocess.run([sys.executable, '-c', self.BARE, os.path.abspath(ROOT), worker[1], *have], capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stderr.strip()[-300:]), (0, ''))
+            seen.append((worker[1], have))
+        self.assertEqual(seen, [('endcard_job', ['numpy']), ('loc_job', ['numpy', 'cv2', 'PIL']), ('media_job', ['numpy']), ('static_job', ['numpy', 'cv2', 'PIL'])])
 
 
 if __name__ == '__main__':
