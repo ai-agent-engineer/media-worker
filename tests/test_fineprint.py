@@ -86,8 +86,16 @@ class Read(unittest.TestCase):
             if cls is Read or not os.environ.get('SWEEP_READER'):
                 raise unittest.SkipTest('the real reader is installed only where SWEEP_READER is set')
             Read.kept = tempfile.TemporaryDirectory()
-            unittest.addModuleCleanup(Read.kept.cleanup)
+            unittest.addModuleCleanup(Read.gone)
             sys.path.append(sweep._packages(Read.kept.name))
+
+    @staticmethod
+    def gone():
+        """The next test file must not find the reader here: what it starts as a program of its own would look for it in vain"""
+        sys.path[:] = [p for p in sys.path if not p.startswith(Read.kept.name)]
+        for m in [m for m in sys.modules if m.split('.')[0] == 'rapidocr']:
+            del sys.modules[m]
+        Read.kept.cleanup()
 
 
 class Print(Read):
