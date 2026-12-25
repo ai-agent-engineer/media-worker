@@ -291,6 +291,8 @@ The same recipe asks Creatomate for ~25 still images per run (16 source frames f
 one a slot in the same one-file queue. A `batch` job takes up to 60 bodies at once (40 until 2026-12-23; 40 take 33–57 s) (`items: [{k, body}]`, audio bodies →
 WAV, still bodies → their jpg / png), downloads every source once and answers `outs: [{k, out, …}]` in the items' order;
 one body the engines refuse makes the whole batch `refused` before anything is downloaded.
+A long body may come packed, `{packed: base64 of the raw deflate of its JSON}` (2026-12-25; in Node `zlib.deflateRawSync(JSON.stringify(body)).toString('base64')`), and a key
+beside `packed` is added to it: a finished video's 75,000 characters are 9,000 then, the record's field holds 100,000, and everybody who looks at the job reads it whole.
 - **Same as Creatomate, measured** on the 15 stills of one real run (8 full-frame jpg, 7 png sheets of 1-27 tiles from 3
   videos): mean difference 0.35-1.18 levels per image, 1.72 on the worst 270 x 480 tile. The rules the match needed: the
   frame shown is the **first one at or after** the moment (20.17 s at 30 fps = frame 606), tiles are scaled with the
