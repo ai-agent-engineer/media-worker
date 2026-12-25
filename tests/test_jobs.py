@@ -172,6 +172,7 @@ class Media(unittest.TestCase):
             hosted = []
 
             def draw(body, files, path, info):
+                self.assertFalse(os.path.exists(says))                   # no answer before the end: one that stops halfway leaves none
                 if error: raise error
                 with open(path, 'wb') as f: f.write(b'png')
                 return {'format': 'png', 'bytes': 3}
@@ -192,7 +193,7 @@ class Media(unittest.TestCase):
         job = {'v': 1, 'kind': 'batch', 'nonce': 'n1', 'items': [{'k': 'a', 'body': picture}]}
         res, hosted, code, said = one(job)
         self.assertEqual({k: res[k] for k in ('state', 'ran', 'run', 'renders')}, {'state': 'done', 'ran': 'n1', 'run': 'fc-7', 'renders': 1})
-        self.assertEqual((res['outs'][0]['out'], hosted, code), ('https://files.example/job-a-fc-7.png', [('job-a-fc-7.png', 'image/png')], None))
+        self.assertEqual((res['outs'][0]['out'], hosted, code), ('https://files.example/job-alone-a-fc-7.png', [('job-alone-a-fc-7.png', 'image/png')], None))
         self.assertNotIn('files.example', said)                          # the answer goes to its caller, not into a log
         res, hosted, code, _ = one(job, RuntimeError('the engine stopped'))
         self.assertEqual((res['state'], res['error'], res['ran'], hosted, code), ('failed', 'the engine stopped', 'n1', [], 1))

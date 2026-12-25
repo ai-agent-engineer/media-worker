@@ -137,6 +137,22 @@ class Job:
         return j
 
 
+class Alone:
+    """A job without a record: it comes in one file, what a record would get goes into another. No such file at the end = this program died."""
+    def __init__(self, asks, says):
+        self.asks, self.says, self.said = asks, says, {}
+
+    def take(self):
+        with open(self.asks) as f:
+            return json.load(f), True
+
+    def write(self, upd, fresh=False, drop=False):
+        self.said.update(upd)
+        if drop:                          # the answer
+            with open(self.says, 'w') as f:
+                json.dump(self.said, f)
+
+
 def fetch_all(urls, folder, workers=8, tries=3):
     """https sources -> local files, in parallel."""
     os.makedirs(folder, exist_ok=True)
@@ -328,13 +344,13 @@ def run_batch(job, rec, a, W, res):
             mime = 'audio/wav'
         made.append((k, path, mime, r))
     say(f'{len(made)} items, {sum(m[3]["bytes"] for m in made) >> 20} MiB')
-    if rec or a.answer:
+    if rec:
         step(f'host {len(made)} files')
         run = os.environ.get('GITHUB_RUN_ID', 'local')
 
         def up(m):
             k, path, mime, _ = m
-            return host(path, f'{a.name}-{str(k).replace("-", "m")}-{run}{os.path.splitext(path)[1]}', mime)
+            return host(path, f'{a.job}-{a.key}-{str(k).replace("-", "m")}-{run}{os.path.splitext(path)[1]}', mime)
 
         with concurrent.futures.ThreadPoolExecutor(6) as ex:
             urls = list(ex.map(up, made))
@@ -357,9 +373,9 @@ def run_mix(job, rec, a, W, res):
     out = a.out or os.path.join(W, 'mix.wav')
     res.update(audiomix.mix(body, files, out, W))
     say(f'{res["seconds"]:.2f} s, peak {res["peakDb"]} dB, gain {res["gainDb"]} dB, {res["bytes"] >> 20} MiB')
-    if rec or a.answer:
+    if rec:
         step('host')
-        res['out'] = host(out, f'{a.name}-{os.environ.get("GITHUB_RUN_ID", "local")}.wav', 'audio/wav')
+        res['out'] = host(out, f'{a.job}-{a.key}-{os.environ.get("GITHUB_RUN_ID", "local")}.wav', 'audio/wav')
     else:
         res['out'] = out
 
@@ -369,7 +385,7 @@ def main():
     for k in ID:
         ap.add_argument('--' + k)
     ap.add_argument('--body', help='local mode: a JSON file with the body (or a whole job {kind, body} / {kind: batch, items})')
-    ap.add_argument('--answer', help='with --body, a job without a record: its files are hosted and its answer goes into this file')
+    ap.add_argument('--answer', help='with --body: a job without a record, its files are hosted and its answer goes into this file')
     ap.add_argument('--files', help='local mode: a JSON map source URL -> local file (no downloads)')
     ap.add_argument('--out', help='local mode: where to write the WAV of a mix')
     ap.add_argument('--work', default=os.environ.get('RUNNER_TEMP', '/tmp') + '/media')
@@ -383,7 +399,8 @@ def main():
             if not re.fullmatch(rx, getattr(a, k) or ''):
                 sys.exit(f'bad --{k}')
         rec = Job(a.base, a.table, a.job, a.field, a.key)
-    a.name = f'{a.job}-{a.key}' if rec else 'job'      # what its files are called
+    elif a.answer:
+        rec, a.job, a.key = Alone(a.body, a.answer), 'job', 'alone'
     t0 = time.time()
     res = {}
     try:
@@ -401,8 +418,6 @@ def main():
             if 'body' not in job and 'items' not in job:
                 job = {'v': 1, 'kind': 'mix', 'body': job}
             job.setdefault('v', 1)
-            if a.answer:
-                res.update(ran=job.get('nonce'), run=os.environ.get('GITHUB_RUN_ID'), at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
         if job.get('v') != 1 or job.get('kind') not in KINDS:
             raise audiomix.Refused(f'job v1 with kind in {KINDS} expected')
         if job['kind'] == 'batch':
@@ -430,9 +445,6 @@ def main():
         except Exception:
             say('could not write the answer to the record')
             sys.exit(1)
-    elif a.answer:
-        with open(a.answer, 'w') as f:
-            json.dump(res, f)
     else:
         print(json.dumps(res, indent=1))
     step(f'end: {res["state"]}')
