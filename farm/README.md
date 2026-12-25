@@ -8,9 +8,9 @@ the Actions of this repository are left with what they are for, its tests.
 | File | What |
 |---|---|
 | `Dockerfile`, `requirements.txt` | the machine of every job: Ubuntu 24.04 with its ffmpeg 6.1 as in GitHub's lane, the packages, the text reader, the fonts, the browser; and what `engine/film.py` draws with, which GitHub's lane does not have |
-| `app.py` | the four jobs of `.github/workflows/` with the same scripts, inputs and time limits, and the door that starts them |
+| `app.py` | the four jobs of `.github/workflows/` with the same scripts, inputs and time limits, the door that starts them, and the door for a job without a record |
 | `../.github/workflows/deploy.yml` | every push to main whose tests are green goes live here by itself |
-| `../tests/test_farm.py` | the door, the start of a job, both lanes the same |
+| `../tests/test_farm.py` | the doors (the second against Modal's own client), the start of a job, both lanes the same |
 | `../.github/workflows/farm.yml` | a change of the machine, an engine, the worker or a test: the machine can be built, and all tests pass on it (those of `engine/film.py` only here); the deploy waits for it |
 
 ## How a job goes
@@ -18,6 +18,15 @@ the Actions of this repository are left with what they are for, its tests.
 2. It calls the door: the address and the body of GitHub's «start this workflow», another host and key.
 3. The farm answers 204 and starts a machine for this one job. The script is the same, so is its answer in the record.
 4. No 204 → the caller asks GitHub, as always; for a film, which only this machine can draw, it renders in Creatomate.
+
+## A job without a record
+`POST /jobs` takes the very object a record would hold (`../worker/media_job.py`): `{"v": 1, "kind": "batch", "items": […]}` → 202 `{"id": "fc-…"}`. `GET /jobs/fc-…` → 202
+`{"state": "running"}`, then 200 with the answer the record would get: `{"state": "done", "outs": […]}`, or `refused` / `failed` with the reason. It is kept for 7 days.
+
+- For a caller that has no record to write into, or a job longer than a field holds. Nothing waits in a mailbox, and no two jobs meet on one field.
+- Ask every 5–10 s. 404 = no such job, or its answer is gone. 5xx = ask again, the job goes on.
+- A call that got no answer may be sent again: two equal jobs do no harm and cost cents.
+- GitHub has no such door. No 202 → the caller goes its other way (for a film Creatomate, which draws the same body).
 
 ## What it needs
 | Where | What |
@@ -39,4 +48,4 @@ the Actions of this repository are left with what they are for, its tests.
 - `modal deploy` speaks gRPC, which not every network lets through: deploy by a push to main.
 
 ## To look at on the first day
-Nothing here has run on Modal yet. One real job of each kind on both lanes: the same file? Seconds from the call to «running» (`at` in the job)? How many cores does a job see?
+Nothing here has run on Modal yet. A job through `POST /jobs` with a body over 8 KB: Modal hands larger ones over by its own store. One real job of each kind on both lanes: the same file? Seconds from the call to «running» (`at` in the job)? How many cores does a job see?

@@ -390,7 +390,7 @@ Creatomate draws one video at a time for a whole account, so a finished one wait
   every frame compared with the one that was drawn. `{ok: false, why}` and the caller renders in Creatomate.
 - **The same picture:** the rules (docstring) were read off 152 finished videos of two kinds of body: 114 of words, masks and plates over one clip, and 38 put together
   from several clips that are heard, an app recording at another speed, a blurred plate, a logo and an end screen. 27 and 38 of them were compared on all 43,633 and
-  58,569 frames: mean SSIM 0.980-0.992 a video, what two encoders leave of one picture (in one of them Creatomate showed a blurred screen for 4 s, ours does not). 86 on
+  58,569 frames: mean SSIM 0.980-0.992 a video, what two encoders leave of one picture (0.978 in one: Creatomate showed a blurred screen for 4 s, ours does not). 86 on
   every fifth frame, 9 x 16 tiles each. Of 4,879 texts 95 % stand within 0.05 px of Creatomate's.
   `"against": URL` compares any new one with a finished file of the same body: `like: {ok, frames, mean, low, worst}`.
 - **How a pair was compared:** both files frame by frame, SSIM of the grey picture. A frame under 0.97 is looked at again at a quarter of the size: what two encoders
@@ -480,4 +480,5 @@ python3 engine/vidloc.py PLAN.json SRC.mp4 /tmp/loc                             
 python3 worker/loc_job.py --spec job.json --work /tmp/loc                         # a loc stage, local files (+ node, playwright)
 python3 worker/media_job.py --body BODY.json --work /tmp/media --out /tmp/mix.wav  # an audio mix (downloads its sources)
 python3 worker/media_job.py --body JOB.json --files MAP.json --work /tmp/media      # a batch {kind: batch, items}, local files
+python3 worker/media_job.py --body JOB.json --answer ANSWER.json --work /tmp/media  # a job without a record, as the farm's second door runs it: hosts its files (FAL_KEY)
 ```
