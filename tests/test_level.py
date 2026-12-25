@@ -72,6 +72,13 @@ class Level(unittest.TestCase):
         self.assertLessEqual(g['peak'], -0.5)
         self.assertLessEqual(g['gain'], level.PEAK - g['fromPeak'] + level.DEEPEST + 0.1)
 
+    def test_a_peak_over_the_limit_goes_although_the_loudness_was_right_already(self):
+        g = self.run_it(a=0.45, b=0.7)['level']          # -14.05 LUFS with peaks of +1.5 dBTP: a tenth further from the target afterwards
+        self.assertTrue(g['ok'] and g['changed'], g)
+        self.assertGreater(g['fromPeak'], 0)
+        self.assertLessEqual(g['peak'], level.PEAK + level.OVER)
+        self.assertAlmostEqual(g['to'], -14, delta=0.5)
+
     def test_a_loud_file_comes_down_by_one_gain(self):
         g = self.run_it(a=0.9, b=0.0)['level']
         self.assertEqual((g['changed'], g['limited']), (True, False))

@@ -113,7 +113,8 @@ def level_file(src, dst, target=TARGET, peak=PEAK, fmt=None):
     finally:
         if os.path.exists(wav):
             os.remove(wav)
-    if abs(target - i1) > abs(target - i0) or p1 > max(peak + OVER, p0):
+    # worse than it was = further from the target and no longer near it (a peak taken off a track at -13.9 may leave it at -14.2), or a higher peak
+    if abs(target - i1) > max(abs(target - i0), NEAR) or p1 > max(peak + OVER, p0):
         return {'ok': False, 'why': f'the sound would come out at {i1:.1f} LUFS, peak {p1:.1f}, from {i0:.1f}, {p0:.1f}'}
     return {**said, 'changed': True, 'to': round(i1, 1), 'peak': round(p1, 1), 'gain': round(gain, 1), 'limited': limited}
 
