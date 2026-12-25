@@ -365,7 +365,7 @@ The caller takes sentences out of a finished video. Two items do its frame work.
   on its own: picture and sound need not change at the same moment, and two pieces that overlap (0.05 s is enough) are cross-faded at equal
   loudness, so the music under them has no hole. With `level` the sound comes out at -14 LUFS (above).
 - Frame n is always the source's first frame at or after n / fps, in both items: what the picture showed is what the cut shows. The finished
-  file is read back, every frame compared with the one it should be, before it is hosted: `cut`: `{ok, frames, joins, worst, level}`. An HDR
+  file is read back, every frame compared with the one it should be, before it is hosted: `cut`: `{ok, frames, joins, worst, of, level}` (`of` = how many frames the source has). An HDR
   source, a cut past the end of the video or a file that is not what was asked is `{ok: false, why}`, and the caller renders elsewhere.
 - Measured (2026-12-24): a 57 s cut of a 1080 × 1920 ad against the same cut from Creatomate: all 1,704 frames the same picture. The music dips
   by 4 dB at a join (median of 29) where the fades to silence of the old render left a hole of 23 dB.
@@ -381,6 +381,8 @@ spoken again.
 - **Sound:** two ads are mixed by two people, 7 LU apart is common (measured: -14.5 and -21.7), so with `level` each part is brought to
   -14 LUFS by itself before the whole is. The first part goes down over 0.06 s, the next comes up over 0.02 s: no click, no lost first word.
 - **Colours:** a source tagged BT.601 is converted, the file is written and tagged BT.709.
+- **A stretch put back (2026-12-25):** a job that is paid by the second works on a short cut of the video; `join` lays the result between the
+  frames before and after it: parts `[source 0..a] [piece] [source b..of]`, `of` from the cut's answer. The whole keeps its length and its frames.
 - **For the caller:** the frame where a picture changes, never the second: a cut one frame late leaves the old scene in the picture for a blink, and
   that is what people notice first. `tiles` shows on which frame a shot or a caption changes.
 - Measured (2026-12-25): six pairs of 1080 × 1920 ads, 38-59 s: every frame the source's own, -14.0 or -14.1 LUFS, ~65 s each on 4 cores.

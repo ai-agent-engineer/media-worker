@@ -44,7 +44,7 @@ The worker answers in the same object (the other keys of the field and of the jo
                     a lift item adds lift: {ok, pages, frames, plates, done, print?, title?, …} and lines as above; its out is a video only when lift.ok,
                     lift.print.lines has some or a title of lift.title.asked is ok
                     a level item adds level: {ok, changed, from, to, peak, gain}; its out is a video only when changed is true
-                    a tiles item adds tiles: {ok, n, rows, sound?}, a cut item cut: {ok, frames, joins, worst, level?}, a join item join: {ok, frames,
+                    a tiles item adds tiles: {ok, n, rows, sound?}, a cut item cut: {ok, frames, joins, worst, of, level?}, a join item join: {ok, frames,
                     parts, worst, level?}, a film item film: {ok, frames, worst, parts, secs, like?}: ok false → its out is that JSON
            refused  a body asks for something the engines do not do as Creatomate does: why (the caller renders it there);
                     a batch is refused whole, before anything is downloaded

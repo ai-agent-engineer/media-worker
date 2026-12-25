@@ -42,6 +42,17 @@ class Join(unittest.TestCase):
         self.assertGreater(tc.loud(x, tc.TONES[3], 1.6), 0.09)
         self.assertGreater(tc.loud(x, tc.TONES[5], 3.8), 0.09)
 
+    def test_a_stretch_cut_out_and_put_back_is_the_same_video(self):
+        for fps in (30, 25):
+            tc.video(self.a, fps=fps)
+            c = tc.cut.render_safe({'cut': 1, 'source': A, 'fps': 30, 'width': tc.W, 'height': tc.H, 'video': [[60, 45]], 'audio': []}, {A: self.a}, os.path.join(self.t.name, 'piece'))
+            self.assertTrue(c['cut']['ok'], c['cut'])
+            of, part = c['cut']['of'], lambda u, first, count: {'source': u, 'video': [[first, count]], 'audio': []}
+            r = join.render_safe(self.body(parts=[part(A, 0, 60), part(B, 0, 45), part(A, 105, of - 105)]), {A: self.a, B: c['path']}, self.out)
+            self.assertTrue(r['join']['ok'], r['join'])
+            self.assertEqual(tc.numbers(r['path']), [n if fps == 30 else -(-n * 25 // 30) for n in range(of)])
+            self.assertEqual(max(tc.numbers(r['path'])), tc.SECS * fps - 1)         # up to the very last frame
+
     def test_a_quiet_part_and_a_loud_part_come_out_equally_loud(self):
         tc.video(self.a, amp=0.02); tc.video(self.b, amp=0.3)
         r = join.render_safe(self.body(([[0, 90]], [[0, 0, 3]]), ([[60, 120]], [[0, 2, 4]]), level=1), self.files, self.out)
