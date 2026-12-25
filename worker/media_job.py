@@ -83,8 +83,8 @@ RUN_KEYS = ('state', 'run', 'at', 'secs', 'step', 'error', 'why', 'out', 'ran', 
 KINDS = ('mix', 'batch')
 MAX_ITEMS = 120  # 40 until 2026-12-23, 60 until 2026-12-24: 40 stills take 33-57 s of the caller's 8 min, the 55 grids of a 70 s video about as long
 # sources come from the caller's own providers only (fal storage, Creatomate's output bucket, WaveSpeed's media CDN, where the
-# recipe's clean copies live): a job record somebody edited by hand cannot make the runner fetch anything else
-HOSTS = re.compile(r'(?:[a-z0-9-]+\.)*(?:fal\.media|fal\.ai|backblazeb2\.com)|d2h7xmz5gqybh9\.cloudfront\.net')
+# recipe's clean copies live, Foreplay's store of ads): a job record somebody edited by hand cannot make the runner fetch anything else
+HOSTS = re.compile(r'(?:[a-z0-9-]+\.)*(?:fal\.media|fal\.ai|backblazeb2\.com)|d2h7xmz5gqybh9\.cloudfront\.net|r2\.foreplay\.co')
 MAX_FILE = 200 << 20
 MAX_BODY = 4 << 20                    # characters of a packed body
 CLEAN = {k: v for k, v in os.environ.items() if k not in ('AIRTABLE_TOKEN', 'FAL_KEY', 'GITHUB_TOKEN')}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw a finished video from a render body: clips, shapes, masks, words and fades, the way Creatomate draws them from the same body.
+"""Draw a finished video from a render body: clips, pictures, shapes, masks, words and fades, the way Creatomate draws them from the same body.
 
 Why (2026-12-25): Creatomate draws one file at a time for the whole account, about 3 minutes each, so a finished video waits behind everybody's. Here it is a job like
 any other: 47 s of 1080 x 1920 take about 45 s on 4 cores, and two videos are two machines.
@@ -10,23 +10,30 @@ It is the body the caller sends to Creatomate, so Creatomate stays the way back 
 mark in a text, a font, a letter the font lacks) is refused before anything is downloaded. Only a machine with the drawing packages and the fonts takes the job
 (farm/Dockerfile); anywhere else it is refused as well.
 
-What the words of a body mean, read off 114 finished videos Creatomate had made (27 compared on all 43,633 frames, mean SSIM 0.986-0.992 a video, 86 on every fifth):
-time     Frame k is the picture at T = k / rate, rounded to a millisecond. An element is on it while 0 <= T - time < duration.
-video    shows its source from trim_start on: the first frame at or after the moment, as in stills.py; frame by frame from there see wanted(). It fills the frame
-         (fit cover), or a box on even pixels (fit fill). blur is the sigma of a Gaussian; near the frame's edges a blurred clip turns see-through. color_overlay lies
-         over it. Its sound is not used.
-mask     mask_mode alpha on the highest track of a composition: what lies below it there is put together first, then shows where the mask is opaque. A mask that has no
-         shape at the moment hides everything (Creatomate shows everything then: a whole screen came out blurred for 4 s).
-fade     The opacity goes slowly, fast, slowly: 2 p^2, then 1 - 2 (1 - p)^2. A composition fades as one picture.
+What the words of a body mean, read off 152 finished videos Creatomate had made (27 localizations and 38 adaptations of an ad compared on every frame, 102,202 in all,
+mean SSIM 0.980-0.992 a video; the rest on every fifth):
+time     Frame k is the picture at T = k / rate, rounded to a millisecond. An element is on it while 0 <= T - time < duration. The film has duration x rate frames, a
+         half goes up. An element with visible: false is not there.
+video    shows its source from trim_start on, laid out at the film's own rate, also at another speed: wanted(). It fills the frame (fit cover), a box on even pixels (fit
+         fill), or any other box (fit cover, Placed). blur is the sigma of a Gaussian; near the frame's edges a blurred clip turns see-through. color_overlay lies over it.
+group    A composition may have a place, a size and a scale of its own. Shares (%) are of the group then, a vmin stays one of the film.
+mask     mask_mode alpha on the highest track of a composition: what lies below it there is put together first, then shows where the mask is opaque.
+fade     The opacity goes slowly, fast, slowly: 2 p^2, then 1 - 2 (1 - p)^2; quadratic-out goes fast, then slowly. A composition fades as one picture. A colour with keys
+         goes from one to the next slowly, fast, slowly too.
 text     Outlines without hinting. Kerning is on, also against a space; the line is centred by its width without that last one. No ligatures. A text whose lines at
          font_size_maximum fit its box stands so, a word may go over the edge by NEARLY of the width; else its lines are broken anew a little smaller and grow until
          they fill the box, see layout(). A transcript is shown page by page, see pages(). A block is as high as its lines, the first and last letters included; its
          plate (background_*) goes round that, see plate(), and with its padding it lies inside the box too: the letters of a line on the left begin one padding
-         further in. Outlined words are drawn letter by letter (shadow, outline, letter), the outline with round corners. A shadow is a Gaussian of half its blur, of
-         0.7 of it under an outline.
+         further in. Outlined words are drawn letter by letter (shadow, outline, letter), the outline with round corners.
+shadow   A Gaussian of SHADOW of its blur. A text or a shape that casts one is a picture of its own, laid between the pixels of the film: apart(). Of a text on a plate the
+         plate casts it, the letters none.
+blur     blur_radius with blur_mode box is the old blur of a canvas: Haze; on the canvas of its group: haze_of(), onto().
 colours  Everything is mixed in YUV 4:2:0 by the matrix of BT.601, so a pixel no layer touches is the source's own. A source that says bt709 is brought to bt601, one
          that says nothing is taken as it is, and the file says nothing, like Creatomate's.
-sound    The body's audio elements, mixed by audiomix.py.
+sound    The body's audio elements and the clips that are heard, mixed by audiomix.py.
+Three faults of Creatomate's are not copied: a mask that has no shape at the moment shows everything (a whole screen came out blurred for 4 s; here it hides everything);
+the last 4 rows of the frame turn see-through under a plate blurred the old way; a clip shown from the start of an HE-AAC file, as Meta's are, is heard 105-115 ms before its
+picture (the encoder's run-in of 5,058 samples is taken off twice; 37 of 37), with silence before the next clip.
 
 The answer's `film`: {ok: true, frames, worst, parts, secs, like?} beside width, height, seconds, bytes. The file was read back: as many frames as asked, each the one
 that was drawn (`worst` = the largest mean difference, 0-255, of a frame seen small), its times on the grid, the sound as long as the picture. like: how close it is to
@@ -51,25 +58,37 @@ FONTS = os.environ.get('FILM_FONTS', '/opt/fonts/node_modules/@expo-google-fonts
 MAX_SECONDS, MAX_ELEMENTS, MAX_DEPTH = 300, 4000, 4     # a job has 12 minutes, a second of video takes up to one
 CRF, PRESET, TOP = 18, 'veryfast', 12_000_000
 LOW = 0.97
+SILENT = 0.001                      # a clip that never gets louder than this makes no sound
 AHEAD = 90                          # frames a reader decodes to get to the one it is asked for; further on a new one is quicker
-SHADOW, SHADOW_EDGE = 0.5, 0.7      # sigma of a shadow / its blur: under plain letters and shapes, under outlined letters
+SHADOW = 0.55                       # sigma of a shadow / its blur
+ROUNDS = 3                          # how many times over the old box blur goes
+LATE = 2                            # a clip at more than 100 % speed shows its frames so many frames of the film late
 SOFT = 8                            # a wide blur is computed at 1/8 size
 UNKERNED = {'Plus Jakarta Sans': '\'"'}    # marks Creatomate sets without kerning in this font, though our file of it has pairs for them (L' and 'A: 1.9 px, every such line)
 NEARLY = 0.005                      # a word still stands on its line if it goes over the edge by this share of the text's width: 0.4 % did, 1.05 % did not
 ALIGNED = 0.2                       # ends of neighbouring lines nearer to each other than this share of the text's width share one edge of the plate
 
+IDLE = {'id', 'dynamic', 'visible'}   # change nothing in the picture (what is switched off is gone before)
 ANY = {'name', 'type', 'track', 'time', 'duration'}
 BOX = {'x', 'y', 'width', 'height'}
+PIN = {'x_anchor', 'y_anchor'}
+HAZE = {'blur_radius', 'blur_mode'}
 CAST = {'shadow_color', 'shadow_blur', 'shadow_x', 'shadow_y'}
 KEYS = {
-    'video': ANY | BOX | {'source', 'volume', 'fit', 'trim_start', 'trim_duration', 'speed', 'x_anchor', 'y_anchor', 'blur', 'color_overlay'},
-    'composition': ANY | {'elements', 'mask_mode', 'animations'},
-    'shape': ANY | BOX | CAST | {'path', 'fill_color', 'fill_mode', 'fill_x0', 'fill_y0', 'fill_x1', 'fill_y1', 'blur', 'mask_mode'},
-    'text': ANY | BOX | CAST | {'text', 'x_anchor', 'y_anchor', 'x_alignment', 'y_alignment', 'font_family', 'font_weight', 'font_style', 'font_size',
+    'video': ANY | BOX | PIN | HAZE | {'source', 'fit', 'trim_start', 'trim_duration', 'speed', 'blur', 'color_overlay', 'animations',
+                                       'volume', 'audio_fade_in', 'audio_fade_out'},
+    'composition': ANY | BOX | PIN | HAZE | {'elements', 'mask_mode', 'animations', 'x_scale', 'y_scale'},
+    'shape': ANY | BOX | PIN | HAZE | CAST | {'path', 'fill_color', 'fill_mode', 'fill_x0', 'fill_y0', 'fill_x1', 'fill_y1', 'blur', 'mask_mode', 'border_radius'},
+    'image': ANY | BOX | PIN | {'source', 'fit'},
+    'text': ANY | BOX | PIN | CAST | {'text', 'x_alignment', 'y_alignment', 'font_family', 'font_weight', 'font_style', 'font_size',
                                 'font_size_minimum', 'font_size_maximum', 'line_height', 'fill_color', 'text_transform', 'background_color', 'background_x_padding',
                                 'background_y_padding', 'background_border_radius', 'stroke_color', 'stroke_width', 'animations',
                                 'transcript_source', 'transcript_effect', 'transcript_color', 'transcript_maximum_length'},
 }
+
+
+FITS = {'video': ('cover', 'fill'), 'image': ('contain',)}
+EASE = {None: lambda p: 2 * p * p if p < .5 else 1 - 2 * (1 - p) ** 2, 'quadratic-out': lambda p: 1 - (1 - p) ** 2}      # how a fade goes
 
 
 def is_film(body):
@@ -87,11 +106,15 @@ def number(x, what, lo=0.0, hi=7200.0):
     return float(x)
 
 
+HERE = (0.0, 0.0, 1.0, 1.0)
+
+
 class Frame:
-    """The frame of the film, and what a length of the body is on it."""
-    def __init__(self, w, h, fps=30):
-        self.w, self.h, self.fps = w, h, fps
-        self.unit = {None: 1, 'px': 1, 'vmin': min(w, h) / 100, 'vmax': max(w, h) / 100, 'vw': w / 100, 'vh': h / 100}
+    """The frame of the film, and what a length of the body is on it. Or of a group with a place of its own: w, h = its size, at = (where its corner is on the film, how
+    many times larger it is shown there), W, H = the film's size. A vmin is of the film in a group too (read off the corners of the logo's plate, four adaptations)."""
+    def __init__(self, w, h, fps=30, at=HERE, film=None, unit=None):
+        self.w, self.h, self.fps, self.at, (self.W, self.H) = w, h, fps, at, film or (w, h)
+        self.unit = unit or {None: 1, 'px': 1, 'vmin': min(w, h) / 100, 'vmax': max(w, h) / 100, 'vw': w / 100, 'vh': h / 100}
 
     def px(self, v, full, default=0.0):
         """In pixels; «N%» is a share of `full`."""
@@ -103,6 +126,28 @@ class Frame:
         if not m:
             raise Refused(f'a length {v!r}')
         return float(m[1]) * (full / 100 if m[2] == '%' else self.unit[m[2]])
+
+    def box(self, e):
+        """Where an element stands: (left, top, width, height)."""
+        w, h = self.px(e.get('width', '100%'), self.w), self.px(e.get('height', '100%'), self.h)
+        ax, ay = self.px(e.get('x_anchor', '50%'), 1), self.px(e.get('y_anchor', '50%'), 1)
+        return self.px(e.get('x', '50%'), self.w) - w * ax, self.px(e.get('y', '50%'), self.h) - h * ay, w, h
+
+    def canvas(self):
+        """The same frame by itself, in its own pixels."""
+        return Frame(self.w, self.h, self.fps, HERE, (math.ceil(self.w - 1e-6), math.ceil(self.h - 1e-6)), self.unit)
+
+    def group(self, e):
+        """The frame its elements stand in. It is made larger from its anchor on."""
+        if not (BOX | PIN | {'x_scale', 'y_scale'}) & set(e):
+            return self
+        x, y, w, h = self.box(e)
+        kx, ky = self.px(e.get('x_scale', '100%'), 1), self.px(e.get('y_scale', '100%'), 1)
+        if not (w > 0 and h > 0 and kx > 0 and ky > 0):
+            raise Refused(f'{name(e)}: a group without a size')
+        x, y = x + w * (1 - kx) * self.px(e.get('x_anchor', '50%'), 1), y + h * (1 - ky) * self.px(e.get('y_anchor', '50%'), 1)
+        ox, oy, sx, sy = self.at
+        return Frame(w, h, self.fps, (ox + sx * x, oy + sy * y, sx * kx, sy * ky), (self.W, self.H), self.unit)
 
 
 def colour(s):
@@ -128,6 +173,25 @@ def yuv(s):
     return 0.256788 * r + 0.504129 * g + 0.097906 * b + 16, -0.148223 * r - 0.290993 * g + 0.439216 * b + 128, 0.439216 * r - 0.367788 * g - 0.071427 * b + 128, a / 255
 
 
+def plain(els):
+    """The elements in the words check() knows: what is switched off is gone, so are words that change nothing, and a clip without a duration lasts as long as its trimmed
+    part."""
+    if not isinstance(els, list):
+        return els
+    out = []
+    for e in els:
+        if isinstance(e, dict):
+            if e.get('visible') is False:
+                continue
+            if e.get('visible') not in (None, True):
+                raise Refused(f'{name(e)}: visible {str(e["visible"])[:40]}')
+            e = {k: plain(v) if k == 'elements' else v for k, v in e.items() if k not in IDLE and not (k == 'duration' and v is None)}
+            if e.get('type') == 'video' and 'duration' not in e and e.get('trim_duration') is not None:
+                e['duration'] = number(e['trim_duration'], name(e) + ' trim_duration', 0.001) / max(0.01, Frame(1, 1).px(e.get('speed', '100%'), 1))
+        out.append(e)
+    return out
+
+
 def check(els, total, where='', depth=0):
     """The elements of one group: only what is known here, each with its place in time. `total` = how long the group lasts."""
     if not isinstance(els, list) or depth > MAX_DEPTH:
@@ -151,15 +215,19 @@ def check(els, total, where='', depth=0):
             raise Refused(f'{at}: mask_mode {e["mask_mode"]!r}')
         for a in e.get('animations') or []:
             start, end = a.get('time') == 0 and not a.get('reversed'), a.get('time') == 'end' and a.get('reversed') is True
-            if a.get('type') != 'fade' or not (start or end) or set(a) - {'type', 'time', 'duration', 'reversed'}:
+            if a.get('type') != 'fade' or not (start or end) or set(a) - {'type', 'time', 'duration', 'reversed', 'easing'} or a.get('easing') not in EASE:
                 raise Refused(f'{at}: an animation {str(a)[:80]}')
             number(a.get('duration'), at + ' fade', 0.001, 60)
-        if e['type'] == 'video':
+        if e.get('blur_mode') not in (None, 'box'):
+            raise Refused(f'{at}: blur_mode {e["blur_mode"]!r}')
+        if e['type'] in ('video', 'image'):
             https(e.get('source'))
-            if e.get('volume') != '0%' or e.get('fit', 'cover') not in ('cover', 'fill'):
-                raise Refused(f'{at}: ' + ('a clip that is heard' if e.get('volume') != '0%' else f'fit {e["fit"]!r}'))
+            if e.get('fit', 'cover') not in FITS[e['type']]:
+                raise Refused(f'{at}: fit {e["fit"]!r}')
         elif e['type'] == 'composition':
             check(e.get('elements'), e.get('duration', total - t), at + ' > ', depth + 1)
+        elif e.get('background_color') and e.get('shadow_color') and colour(e['background_color'])[3] < 255:
+            raise Refused(f'{at}: a shadow under a see-through plate')      # seen under a full one only
 
 
 # ── words ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -360,22 +428,24 @@ def plate(rows, r, near):
     return path
 
 
-def draw_text(c, e, B):
+def stand(e, B):
+    """Where a text stands -> (size, [(line, left, right, baseline)], top of the block, the height of a line, ascent, descent, padding of the plate)."""
     size, lines, L, w, h = layout(words_of(runs(e['text'], e)), e, B)
     x, y = B.px(e.get('x', '50%'), B.w) - w * B.px(e.get('x_anchor', '50%'), 1), B.px(e.get('y', '50%'), B.h) - h * B.px(e.get('y_anchor', '50%'), 1)
     ax, ay, fc = B.px(e.get('x_alignment', '0%'), 1), B.px(e.get('y_alignment', '0%'), 1), face_of(e)
     asc, desc, (px, py) = fc.asc * size, fc.desc * size, padding(e, B, size)
     tall = (len(lines) - 1) * L + max(L, asc + desc)
-    top = y + py + (h - 2 * py - tall) * ay
-    glyphs, ends = [], []
+    top, rows = y + py + (h - 2 * py - tall) * ay, []
     for i, line in enumerate(lines):
         lw = width(line) * size
         x0 = x + px + (w - 2 * px - lw) * ax
-        glyphs += letters(line, size, x0, top + max(0.0, (L - asc - desc) / 2) + asc + i * L)
-        ends.append((x0, x0 + lw))
-    if e.get('background_color'):
-        rows = [(a - px, top + i * L - py, b + px, top + i * L + max(L, asc + desc) + py) for i, (a, b) in enumerate(ends)]
-        c.drawPath(plate(rows, B.px(e.get('background_border_radius'), size), ALIGNED * w), skia.Paint(AntiAlias=True, Color=paint_of(e['background_color'])))
+        rows.append((line, x0, x0 + lw, top + max(0.0, (L - asc - desc) / 2) + asc + i * L))
+    return size, rows, top, L, asc, desc, (px, py)
+
+
+def draw_text(c, e, B):
+    size, rows, top, L, asc, desc, (px, py) = stand(e, B)
+    glyphs, ends, w = [g for line, x0, _, y in rows for g in letters(line, size, x0, y)], [r[1:3] for r in rows], B.px(e.get('width'), B.w, B.w)
     edge = B.px(e.get('stroke_width'), 1)
     ink = skia.Paint(AntiAlias=True, Color=paint_of(e.get('stroke_color') or '#000'), Style=skia.Paint.kStroke_Style, StrokeWidth=edge, StrokeJoin=skia.Paint.kRound_Join)
     cast = None
@@ -384,11 +454,19 @@ def draw_text(c, e, B):
         r, g, b, a = colour(e['shadow_color'])
         cast.setColor(skia.Color(r, g, b))
         cast.setAlphaf(a / 255 * (skia.ColorGetA(ink.getColor()) / 255 if edge else 1))
-        soft(cast, B.px(e.get('shadow_blur'), 1) * (SHADOW_EDGE if edge else SHADOW))
+        soft(cast, B.px(e.get('shadow_blur'), 1) * SHADOW)
     dx, dy = B.px(e.get('shadow_x'), B.w), B.px(e.get('shadow_y'), B.h)
 
     def shade(p):
         c.save(); c.translate(dx, dy); c.drawPath(p, cast); c.restore()
+    if e.get('background_color'):
+        under = [(a - px, top + i * L - py, b + px, top + i * L + max(L, asc + desc) + py) for i, (a, b) in enumerate(ends)]
+        under = plate(under, B.px(e.get('background_border_radius'), size), ALIGNED * w)
+        if cast:                                            # the plate casts it, the letters on it none
+            cast.setStyle(skia.Paint.kFill_Style)
+            shade(under)
+            cast = None
+        c.drawPath(under, skia.Paint(AntiAlias=True, Color=paint_of(e['background_color'])))
     if cast and not edge:
         whole_ = skia.Path()
         for p, _ in glyphs:
@@ -428,8 +506,7 @@ def pages(e, d):
 
 # ── shapes ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def shape_path(e, B):
-    w, h = B.px(e.get('width', '100%'), B.w), B.px(e.get('height', '100%'), B.h)
-    x, y = B.px(e.get('x', '50%'), B.w) - w / 2, B.px(e.get('y', '50%'), B.h) - h / 2
+    x, y, w, h = B.box(e)
     src = e.get('path') if isinstance(e.get('path'), str) else ''
     t = re.findall(r'[MLCZ]|-?\d+(?:\.\d+)?', src)
     if not t or re.sub(r'[MLCZ]|-?\d+(?:\.\d+)?|[\s,%]', '', src):
@@ -445,6 +522,10 @@ def shape_path(e, B):
             i += 1 + n
     except (KeyError, ValueError):
         raise Refused(f'{name(e)}: a path {src[:40]!r}') from None
+    if e.get('border_radius'):
+        if ''.join(t) not in ('M00L1000L100100L0100Z', 'M00L1000L100100L0100L00Z'):
+            raise Refused(f'{name(e)}: round corners on a shape that is no box')
+        p = skia.Path().addRoundRect(skia.Rect.MakeXYWH(x, y, w, h), *[min(B.px(e['border_radius'], 1), w / 2, h / 2)] * 2)
     return p, (x, y, w, h)
 
 
@@ -465,20 +546,147 @@ def draw_shape(c, e, B):
     c.drawPath(p, soft(paint, B.px(e.get('blur'), 1)))
 
 
+def apart(B, how, e):
+    """A text or a shape with a shadow is a picture of its own. It begins as far to the left of it and above it as the shadow reaches (a text's box is a quarter of the
+    letters' size and the outline larger), between two pixels of the film, and is laid there smoothly: letters and edges are softer than those of one without a shadow.
+    Read off 63 texts of localizations and 38 of adaptations (blur 4 to 22 px) and the plates under captions: the place is right to 0.03 px, letters come out 3.2 grey
+    levels from Creatomate's instead of 8.2. -> premultiplied RGBA"""
+    far = 1.5 * B.px(e.get('shadow_blur'), 1)
+    if e['type'] == 'text':
+        size, rows, _, _, asc, _, (px, py) = stand(e, B)
+        far += size / 4 + (B.px(e.get('stroke_width'), 1) or 0.05 * B.unit['vmin'])
+        left, top = min(r[1] for r in rows) - px, rows[0][3] - asc - py
+    else:
+        q = shape_path(e, B)[0].computeTightBounds()
+        left, top = q.left(), q.top()
+    fx, fy = (left - far + B.px(e.get('shadow_x'), B.w)) % 1, (top - far + B.px(e.get('shadow_y'), B.h)) % 1
+    r = skia.PictureRecorder()
+    c = r.beginRecording(skia.Rect.MakeWH(B.W + 1, B.H + 1))
+    c.translate(1 - fx, 1 - fy)
+    how(c, e, B)
+    return cv2.warpAffine(pixels(B, r.finishRecordingAsPicture(), 1), np.float32([[1, 0, fx - 1], [0, 1, fy - 1]]), (B.W, B.H), flags=cv2.INTER_LINEAR)
+
+
+PICTURES = {}                       # source -> the picture, for the drawings of this process
+
+
+def load(src, path):
+    with open(path, 'rb') as f:
+        b = f.read()
+    if not (b[:8] == b'\x89PNG\r\n\x1a\n' or b[:3] == b'\xff\xd8\xff' or b[:4] == b'RIFF' and b[8:12] == b'WEBP'):
+        raise Refused('a picture is not a png, jpg or webp')
+    im = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(b))
+    if im is None or im.width() * im.height() > 40_000_000:
+        raise Refused('a picture cannot be read')
+    PICTURES[src] = im.withDefaultMipmaps()
+
+
+def draw_image(c, e, B):
+    x, y, w, h = B.box(e)
+    im = PICTURES.get(e['source'])
+    if im is not None:                                      # before the download it only says where it will stand
+        k = min(w / im.width(), h / im.height())
+        w, h, x, y = im.width() * k, im.height() * k, x + (w - im.width() * k) / 2, y + (h - im.height() * k) / 2
+        c.drawImageRect(im, skia.Rect.MakeXYWH(x, y, w, h), skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear), skia.Paint(AntiAlias=True))
+
+
+def draw_group(c, e, B):
+    """A group of drawings as one picture."""
+    G = B.group(e)
+    c.save()
+    c.translate((G.at[0] - B.at[0]) / B.at[2], (G.at[1] - B.at[1]) / B.at[3]); c.scale(G.at[2] / B.at[2], G.at[3] / B.at[3])
+    for y in sorted(e.get('elements') or [], key=lambda y: y['track']):
+        {'shape': draw_shape, 'image': draw_image}[y['type']](c, y, G)
+    c.restore()
+
+
 def drawing(B, how, els):
     """Elements drawn on an empty frame, written down as strokes: it costs little, says at once what is refused, and becomes pixels when they are needed."""
     r = skia.PictureRecorder()
-    c = r.beginRecording(skia.Rect.MakeWH(B.w, B.h))
+    c = r.beginRecording(skia.Rect.MakeWH(B.W, B.H))
+    if B.at != HERE:
+        c.translate(*B.at[:2]); c.scale(*B.at[2:])
     for e in els:
         how(c, e, B)
     return r.finishRecordingAsPicture()
 
 
-def pixels(B, strokes):
-    """-> the frame, premultiplied RGBA."""
-    s = skia.Surface.MakeRaster(skia.ImageInfo.Make(B.w, B.h, skia.kRGBA_8888_ColorType, skia.kPremul_AlphaType))
+def still(B, how, e):
+    """One element as strokes. One with a picture in it is drawn again when its pixels are needed: the picture is here then. One that is blurred the old way is drawn on
+    the canvas of its group and comes as pixels."""
+    C = B.canvas() if e.get('blur_radius') and not e.get('blur') else B
+    strokes = drawing(C, how, [e])
+    if C is not B:
+        return functools.partial(hazy, B, C, functools.partial(drawing, C, how, [e]), haze_of(e, B))
+    if e['type'] in ('text', 'shape') and e.get('shadow_color') and B.at == HERE:
+        return functools.partial(apart, B, how, e)
+    return functools.partial(drawing, B, how, [e]) if pictures([e]) else strokes
+
+
+def pictures(els):
+    return [u for e in els for u in ([e['source']] if e['type'] == 'image' else pictures(e.get('elements') or []))]
+
+
+def pixels(B, strokes, more=0):
+    """-> the frame, premultiplied RGBA; more: so many pixels go on past its right and lower edge."""
+    strokes = strokes() if callable(strokes) else strokes
+    if isinstance(strokes, np.ndarray):
+        return strokes
+    s = skia.Surface.MakeRaster(skia.ImageInfo.Make(B.W + more, B.H + more, skia.kRGBA_8888_ColorType, skia.kPremul_AlphaType))
     s.getCanvas().drawPicture(strokes)
     return np.array(s.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType, alphaType=skia.kPremul_AlphaType))
+
+
+# ── the old blur ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+class Haze:
+    """blur_radius with blur_mode box: Klingemann's box blur of a canvas, ROUNDS times over, in whole numbers. What is blurred stands on the canvas of its group, in the
+    group's own pixels; beyond the canvas its last pixels go on. Colour and alpha are summed apart and the colour is divided by the alpha each time, so from the second
+    round on whatever stands near something see-through turns lighter, up to white (read off the plate over the pages of the quiz, three films: 0.6-0.9 grey levels)."""
+    def __init__(self, radius, alpha):
+        """alpha: h x w, 0-255, None = nothing see-through."""
+        self.n, area = 2 * radius + 1, (2 * radius + 1) ** 2
+        shift = next(k for k in range(40, 0, -1) if -(-2 ** k // area) <= 255)
+        self.by, self.gains, self.alpha = -(-2 ** shift // area) / 2 ** shift, [None] * ROUNDS, alpha
+        if alpha is not None and alpha.min() < 255:
+            for i in range(ROUNDS):
+                self.alpha = self.once(self.alpha)
+                self.gains[i] = np.where(self.alpha > 0, 255 / np.maximum(self.alpha, 1), 0).astype(np.float32)[..., None].repeat(3, 2)
+
+    def once(self, px):
+        return cv2.convertScaleAbs(cv2.boxFilter(px, cv2.CV_32S, (self.n, self.n), normalize=False, borderType=cv2.BORDER_REPLICATE), alpha=self.by, beta=-0.4999)
+
+    def colours(self, rgb):
+        for g in self.gains:
+            rgb = self.once(rgb)
+            rgb = rgb if g is None else cv2.multiply(rgb, g, dtype=cv2.CV_8U)
+        return rgb
+
+
+def haze_of(e, B):
+    """The radius on the canvas of the group, which is a whole number of pixels wide: 25 px of a group 469.15 wide are 24.99 there, and the blur drops the fraction."""
+    r = B.px(e.get('blur_radius'), 1)
+    if r != int(r) or not 1 <= r <= 180 or e.get('blur_mode') != 'box':
+        raise Refused(f'{name(e)}: blur_radius {str(e["blur_radius"])[:40]} {str(e.get("blur_mode"))[:20]}')
+    return max(1, int(r * round(B.w) / B.w + 1e-9))
+
+
+def hazy(B, C, strokes, radius):
+    """-> the frame, premultiplied RGBA: a drawing on the canvas C of its group, blurred there, as large as the group is shown."""
+    px = pixels(C, strokes)
+    a = px[..., 3]
+    h = Haze(radius, a)
+    rgb = h.colours(np.clip(px[..., :3] * (255 / np.maximum(a, 1))[..., None] + .5, 0, 255).astype(np.uint8))
+    a = h.alpha[..., None]
+    px = np.concatenate([(rgb * (a / 255) + .5).astype(np.uint8), a], 2)
+    return cv2.warpAffine(px, onto(B), (B.W, B.H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+
+
+def onto(B, left=0, top=0, x0=0, y0=0, n=1):
+    """From the pixels of a group's canvas, begun at (left, top), to those of the film's box at (x0, y0); n = 2: to a half plane of the film. The canvas is as high as the
+    next even number and stands on the group's lower edge, so what is on it shows that much higher (1.02 px of a group 926.98 high)."""
+    ox, oy, kx, ky = (v / n for v in B.at)
+    oy -= ky * (2 * math.ceil(B.h / 2 - 1e-6) - B.h)
+    return np.float32([[kx, 0, ox + kx * left - x0 / n + kx / 2 - .5], [0, ky, oy + ky * top - y0 / n + ky / 2 - .5]])
 
 
 # ── layers as pixels ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -553,16 +761,15 @@ class Still:
 
 
 def box_of(e, B):
-    """The box a clip is laid into, [top, bottom, left, right], or None = the whole frame."""
-    if not BOX & set(e):
-        if e.get('fit', 'cover') != 'cover' or {'x_anchor', 'y_anchor'} & set(e):
-            raise Refused(f'{name(e)}: fit {e.get("fit")!r} without a box')
+    """The box a clip is laid into, [top, bottom, left, right]; None = the whole frame; False = it stands off the pixels, larger or smaller than its source: Placed."""
+    x, y, w, h = B.box(e)
+    if B.at != HERE or e.get('blur_radius') or not (w > 0 and h > 0):
+        return False
+    if [x, y, w, h] == [0, 0, B.w, B.h] and e.get('fit', 'cover') == 'cover':
         return None
-    w, h = B.px(e.get('width', '100%'), B.w), B.px(e.get('height', '100%'), B.h)
-    x, y = B.px(e.get('x', '50%'), B.w) - w * B.px(e.get('x_anchor', '50%'), 1), B.px(e.get('y', '50%'), B.h) - h * B.px(e.get('y_anchor', '50%'), 1)
     b = [round(v) for v in (y, y + h, x, x + w)]
     if e.get('fit') != 'fill' or e.get('blur') or any(v % 2 or abs(v - u) > 0.02 for v, u in zip(b, (y, y + h, x, x + w))) or not (0 <= b[0] < b[1] <= B.h and 0 <= b[2] < b[3] <= B.w):
-        raise Refused(f'{name(e)}: a box that is not fit fill, on even pixels inside the frame')
+        return False
     return b
 
 
@@ -638,13 +845,104 @@ class Clip:
         return fr
 
 
+class Placed:
+    """A clip in a box of any size and place, in a group that is made larger, or blurred the old way. It covers its box (fit cover), what goes over is cut."""
+    covers = False
+
+    def __init__(self, B, e, masks):
+        self.B, (x, y, w, h), self.haze = B, B.box(e), None
+        ox, oy, kx, ky = B.at
+        self.size, self.at = (w, h), (ox + kx * x, oy + ky * y, kx, ky)
+
+        def there(n, a, long):
+            """How much of the clip lies on each pixel along one side."""
+            i = np.arange(n)
+            return np.clip(np.minimum(i + 1, a + long) - np.maximum(i, a), 0, 1).astype(np.float32)
+        mask = through(masks)
+        if e.get('blur_radius'):
+            C, radius = B.canvas(), haze_of(e, B)
+            own = there(C.H, y, h)[:, None] * there(C.W, x, w)[None, :]
+            if x <= 0 and y <= 0 and x + w >= B.w and y + h >= B.h:        # it covers its group: nothing of the canvas is left out
+                own[:] = 1
+            seen = (0, B.H, 0, B.W) if mask is None else bounds((mask > 0.002).astype(np.uint8))
+            if seen is None:
+                self.bb = None
+                return
+            far = ROUNDS * radius + 4                           # what lies further off does not come into what is seen
+            t, b = (min(C.H, max(0, f((v - oy) / ky) + d)) for v, d, f in ((seen[0], -far, math.floor), (seen[1], far, math.ceil)))
+            l, r = (min(C.W, max(0, f((v - ox) / kx) + d)) for v, d, f in ((seen[2], -far, math.floor), (seen[3], far, math.ceil)))
+            self.part = t, b, l, r
+            if t >= b or l >= r:
+                self.bb = None
+                return
+            self.haze = Haze(radius, (own[t:b, l:r] * 255 + .5).astype(np.uint8))
+            alpha = self.haze.alpha.astype(np.float32) / 255
+            alpha = cv2.warpAffine(alpha, onto(B, l, t), (B.W, B.H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        else:
+            alpha = there(B.H, self.at[1], ky * h)[:, None] * there(B.W, self.at[0], kx * w)[None, :]
+        alpha = alpha if mask is None else alpha * mask
+        self.bb = bounds((alpha > 0.002).astype(np.uint8))
+        self.w = None if self.bb is None else Clip.weights(alpha, self.bb)
+
+    def read(self, s):
+        """The size its source is read at: as it is; one that is blurred about as large as its group shows it, one that is made much smaller as large as the film does."""
+        sw, sh = self.source = s['size']
+        kx, ky = (1, 1) if self.haze else self.at[2:]
+        k = max(self.size[0] * kx / sw, self.size[1] * ky / sh)
+        if not self.haze and k > 0.75:
+            return sw, sh
+        return max(2, round(sw * k / 2) * 2), max(2, round(sh * k / 2) * 2)
+
+    def put(self, fr, pic, k):
+        if k <= 0 or self.bb is None:
+            return fr
+        (h, w), (W, H), (sw, sh), (ox, oy, kx, ky) = pic[0].shape, self.size, self.source, self.at
+        c = max(W / sw, H / sh) / max(w / sw, h / sh)           # pixels of the group for one of the picture
+        y0, y1, x0, x1 = self.bb
+        if self.haze:
+            t, b, l, r = self.part
+            rgb = red_green_blue(pic)
+            left, top = (ox - self.B.at[0]) / kx + (W - w * c) / 2 - l, (oy - self.B.at[1]) / ky + (H - h * c) / 2 - t
+            M = np.float32([[c, 0, left + c / 2 - .5], [0, c, top + c / 2 - .5]])
+            rgb = self.haze.colours(cv2.warpAffine(rgb, M, (r - l, b - t), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE))
+            pic, Ms = planes(rgb), [onto(self.B, l, t, x0, y0, n) for n in (1, 2, 2)]
+        else:
+            left, top = ox + kx * (W - w * c) / 2, oy + ky * (H - h * c) / 2
+            Ms = [np.float32([[c * kx, 0, (left - x0) / n + c * kx / 2 - .5], [0, c * ky, (top - y0) / n + c * ky / 2 - .5]]) for n in (1, 2, 2)]
+        for i, p in enumerate(pic):
+            n = 1 if i == 0 else 2
+            q = cv2.warpAffine(p, Ms[i], ((x1 - x0) // n, (y1 - y0) // n), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            d, a = fr[i][y0 // n:y1 // n, x0 // n:x1 // n], self.w[i] if k >= 1 else self.w[i] * k
+            d[:] = cv2.blendLinear(q, np.ascontiguousarray(d), a, 1 - a)
+        return fr
+
+
+def red_green_blue(pic):
+    """Y, U, V of a clip as RGB, each part cut to a whole number like swscale's fast way does it: one grey level darker on the whole, white stays white."""
+    y, u, v = (t[p] for p, t in zip(pic, TO_RGB))
+    u, v = (cv2.resize(p, y.shape[1::-1], interpolation=cv2.INTER_NEAREST) for p in (u, v))
+    return cv2.convertScaleAbs(np.maximum(cv2.merge([y + v[..., 0], y + u[..., 0] + v[..., 1], y + u[..., 1]]), 0))
+
+
+def table(*by):
+    """What a level of U or V adds to two of the colours."""
+    return np.floor(np.outer(np.arange(-128, 128) * 255 / 224, by) + 1e-6).astype(np.int16)
+
+
+TO_RGB = np.floor(np.clip((np.arange(256) - 16) * 255 / 219, 0, 255) + 1e-6).astype(np.int16), table(-0.344136, 1.772), table(1.402, -0.714136)
+
+
+def planes(rgb):
+    """An RGB picture as Y, U, V of its own size: BT.601, video range."""
+    return cv2.split(cv2.transform(rgb, np.float32([[0.256788, 0.504129, 0.097906, 16], [-0.148223, -0.290993, 0.439216, 128], [0.439216, -0.367788, -0.071427, 128]])))
+
+
 # ── the film, laid flat ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 def strength(fades, T):
     """How far something with these fades has come at the moment T, 0-1."""
     out = 1.0
-    for at, d, up in fades:
-        p = min(1.0, max(0.0, (T - at) / d if up else (at - T) / d))
-        out *= 2 * p * p if p < .5 else 1 - 2 * (1 - p) ** 2
+    for at, d, up, how in fades:
+        out *= EASE[how](min(1.0, max(0.0, (T - at) / d if up else (at - T) / d)))
     return out
 
 
@@ -697,12 +995,34 @@ class Layer:
 
 
 def fades(e, t, d):
-    return [(t, a['duration'], True) if a['time'] == 0 else (t + d, a['duration'], False) for a in e.get('animations') or []]
+    return [(t, a['duration'], True, a.get('easing')) if a['time'] == 0 else (t + d, a['duration'], False, a.get('easing')) for a in e.get('animations') or []]
 
 
-def stands(e, d):
-    """An element whose x or y jumps on the way ([{time, value}, ...], a jump = two keys a millisecond apart): [(from, to, the element as it stands then)]."""
+def between(a, b, p):
+    """The colour a share p of the way from a to b."""
+    r, g, b_, al = (u + (v - u) * p for u, v in zip(colour(a), colour(b)))
+    return f'rgba({r + .5:.3f},{g + .5:.3f},{b_ + .5:.3f},{al / 255:.4f})'
+
+
+def stands(e, d, t=0.0, fps=30):
+    """An element that changes on the way: [(from, to, the element as it stands then)]. x and y may jump ([{time, value}, ...], a jump = two keys a millisecond apart), a
+    colour may go to another one, slowly, fast, slowly like a fade: a drawing for every frame of the film. t = when the element begins there."""
     out = [(0.0, d, e)]
+    for key in ('fill_color', 'shadow_color'):
+        v = e.get(key)
+        if not isinstance(v, list) or e.get('fill_mode') == 'linear':
+            continue
+        if not v or any(set(q) != {'time', 'value'} for q in v) or any(b['time'] < a['time'] for a, b in zip(v, v[1:])):
+            raise Refused(f'{name(e)}: {key} {str(v)[:60]}')
+        marks = [(0.0, v[0]['value'])]
+        for a, b in zip(v, v[1:]):
+            if a['value'] == b['value']:
+                continue
+            for k in range(math.ceil((t + a['time']) * fps - 1e-6), math.ceil((t + b['time']) * fps - 1e-6) + 1):
+                now = round(k / fps, 3) - t
+                p = max(0.0, (now - a['time']) / (b['time'] - a['time'])) if b['time'] - a['time'] > 1e-6 else 1
+                marks.append((now, b['value'] if p >= 1 else between(a['value'], b['value'], EASE[None](p))))
+        out = [(max(p, q), min(r, s), {**x, key: val}) for p, r, x in out for (q, val), (s, _) in zip(marks, marks[1:] + [(d, None)]) if min(r, s) - max(p, q) > 1e-4]
     for key in ('x', 'y'):
         v = e.get(key)
         if not isinstance(v, list):
@@ -764,20 +1084,29 @@ def lay(els, w0, w1, shift, total, fd, B):
             t0, t1, f = max(a, t), min(b, t + d), fades(e, t, d)
             if t1 - t0 < 1e-4:
                 continue
-            if e['type'] == 'composition':
-                sub += lay(e['elements'], t0, t1, t, d, f, B)
+            if e['type'] == 'composition' and e.get('blur_radius'):
+                if any(y['type'] not in ('shape', 'image') or y.get('time') or 'duration' in y or y.get('mask_mode') for y in e['elements']):
+                    raise Refused(f'{name(e)}: a blurred group of more than drawings')
+                sub.append(Layer(t0, t1, f, functools.partial(Still, B, still(B, draw_group, e))))
+            elif e['type'] == 'composition':
+                sub += lay(e['elements'], t0, t1, t, d, f, B.group(e))
             elif e['type'] == 'video':
                 speed, trim, box = B.px(e.get('speed', '100%'), 1), number(e.get('trim_start', 0), name(e) + ' trim_start'), box_of(e, B)
                 if not 0.1 <= speed <= 10 or number(e.get('trim_duration', d * speed), name(e) + ' trim_duration') < (math.ceil(d * B.fps - 1e-6) - 1) / B.fps * speed - 1e-3:
                     raise Refused(f'{name(e)}: speed or trim_duration')      # its last frame would lie beyond its trimmed part: it would vanish on the way
                 yuv(e.get('color_overlay') or '#000'), B.px(e.get('blur'), 1)
-                sub.append(Layer(t0, t1, f, functools.partial(Clip, B, e, box), (e['source'], t, trim, speed, trim + float(e.get('trim_duration', 1e6)), box)))
+                if box is False and (e.get('blur') or e.get('color_overlay') or e.get('fit', 'cover') != 'cover' or not min(B.box(e)[2:]) > 0):
+                    raise Refused(f'{name(e)}: a clip off the pixels with blur, color_overlay or fit fill')
+                if e.get('blur_radius'):
+                    haze_of(e, B)
+                make = functools.partial(Placed, B, e) if box is False else functools.partial(Clip, B, e, box)
+                sub.append(Layer(t0, t1, f, make, (e['source'], t, trim, speed, trim + float(e.get('trim_duration', 1e6)), box)))
             else:
                 for p0, p1, txt in pages(e, d) if e['type'] == 'text' else [(0.0, d, None)]:
-                    for q0, q1, now in stands(e, d):
+                    for q0, q1, now in stands(e, d, t, B.fps):
                         r0, r1 = max(t0, t + max(p0, q0)), min(t1, t + min(p1, q1))
                         if r1 - r0 > 1e-4:
-                            strokes = drawing(B, draw_text, [{**now, 'text': txt}]) if txt is not None else drawing(B, draw_shape, [now])
+                            strokes = still(B, {'text': draw_text, 'shape': draw_shape, 'image': draw_image}[e['type']], now if txt is None else {**now, 'text': txt})
                             sub.append(Layer(r0, r1, f, functools.partial(Still, B, strokes)))
         out += under(sub, fd, inside)
     return out
@@ -787,37 +1116,60 @@ def plan(body):
     """Check a film body and lay it out; nothing is downloaded, nothing drawn yet. Raises Refused. -> {B, fps, n, total, layers, audio, against}"""
     if skia is None:
         raise Refused('this machine does not draw films')
-    keys = {'film', 'output_format', 'width', 'height', 'frame_rate', 'duration', 'elements'}
-    if body.get('film') != 1 or isinstance(body.get('film'), bool) or set(body) - {'against'} != keys or body['output_format'] != 'mp4':
-        raise Refused('film v1 as mp4 with ' + ', '.join(sorted(keys - {'film', 'output_format'})) + ' (against) expected')
-    fps, total = whole(body['frame_rate'], 10, 60, 'frame_rate'), number(body['duration'], 'duration', 0.1, MAX_SECONDS)
+    keys = {'film', 'output_format', 'width', 'height', 'frame_rate', 'elements'}
+    if body.get('film') != 1 or isinstance(body.get('film'), bool) or set(body) - {'against', 'duration', 'fonts', 'emoji_style'} != keys or body['output_format'] != 'mp4':
+        raise Refused('film v1 as mp4 with ' + ', '.join(sorted(keys - {'film', 'output_format'})) + ' (against, duration, fonts, emoji_style) expected')
+    fps = whole(body['frame_rate'], 10, 60, 'frame_rate')
     B = Frame(whole(body['width'], 16, 2160, 'width'), whole(body['height'], 16, 3840, 'height'), fps)
     if B.w % 2 or B.h % 2:
         raise Refused('width and height must be even')
     els = body['elements']
     if not isinstance(els, list) or not 1 <= len(json.dumps(els).split('"type"')) - 1 <= MAX_ELEMENTS:
         raise Refused(f'elements: 1-{MAX_ELEMENTS} expected')
+    els = plain(els)
+    ends = [e.get('time', 0) + e['duration'] for e in els
+            if isinstance(e, dict) and 'duration' in e and all(isinstance(e.get(k, 0), (int, float)) for k in ('time', 'duration'))]
+    total = number(body.get('duration', max(ends, default=None)), 'duration', 0.1, MAX_SECONDS)
     audio = [e for e in els if isinstance(e, dict) and e.get('type') == 'audio']
-    if audio:
-        try:
-            audiomix.plan({'duration': total, 'elements': audio})
-        except audiomix.Refused as e:
-            raise Refused(f'sound: {e}') from None
     seen = [e for e in els if e not in audio]
     try:
         check(seen, total)
+        own, fast = heard(seen)
         layers = lay(seen, 0.0, total, 0.0, total, [], B)
     except (KeyError, TypeError, AttributeError, IndexError, ZeroDivisionError) as e:       # a body that is not built as one
         raise Refused(f'the body cannot be read: {type(e).__name__}') from None
     if not layers:
         raise Refused('nothing to be seen')
-    return {'B': B, 'fps': fps, 'n': round(total * fps), 'total': total, 'layers': layers, 'audio': audio, 'against': https(body['against']) if 'against' in body else None}
+    if audio + own:
+        try:
+            audiomix.plan({'duration': total, 'elements': audio + own})
+        except audiomix.Refused as e:
+            raise Refused(f'sound: {e}') from None
+    return {'B': B, 'fps': fps, 'n': math.floor(total * fps + .5), 'total': total, 'layers': layers, 'audio': audio, 'own': own, 'fast': fast,
+            'pictures': list(dict.fromkeys(pictures(seen))), 'against': https(body['against']) if 'against' in body else None}
+
+
+def heard(els, inside=False):
+    """(the sound of the clips that are heard, as elements of audiomix.py; the sources of those at another speed: they have to be silent)."""
+    out, fast, keep = [], set(), ('name', 'track', 'duration', 'source', 'trim_start', 'trim_duration', 'volume', 'audio_fade_in', 'audio_fade_out')
+    for e in els:
+        if e['type'] == 'composition':
+            heard(e['elements'], True)
+        elif e['type'] == 'video' and e.get('volume', '100%') != '0%':
+            if inside:
+                raise Refused(f'{name(e)}: a clip that is heard in a group')
+            if Frame(1, 1).px(e.get('speed', '100%'), 1) != 1:
+                fast.add(e['source'])
+                continue
+            out.append({'type': 'audio', 'time': e.get('time', 0), **{k: e[k] for k in keep if k in e}})
+    return out, sorted(fast)
 
 
 def sources(body):
     """Every link a film body needs, clips, sound and the file to compare with."""
     p = plan(body)
-    return list(dict.fromkeys([x.clip[0] for x in p['layers'] if x.clip] + [e['source'] for e in p['audio']] + ([p['against']] if p['against'] else [])))
+    out = [x.clip[0] for x in p['layers'] if x.clip] + p['pictures'] + [e['source'] for e in p['audio'] + p['own']]
+    return list(dict.fromkeys(out + ([p['against']] if p['against'] else [])))
 
 
 # ── the clips' own frames ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -842,25 +1194,23 @@ def at_or_after(ts, t, loose=5e-4):
 
 
 def wanted(clip, s, T, fps):
-    """Which frame of its source a clip shows at the moment T of the film, None past its end. The first one is found by trim_start, strictly: 14.167 is past the frame of
-    14.16667 (four clips of four). It goes on when a whole frame of the film has gone by since the clip began, never by a part of one: `time` is cut to a millisecond, or
-    stands between two frames. n whole frames later a clip shows the source's first frame at or after n / fps from there; one at another speed is a strip of frames of its
-    own, counted from the frame that stood at trim_start, n steps of `speed` on. The last frame of the trimmed part stands until the clip is over."""
+    """Which frame of its source a clip shows at the moment T of the film, None past its end. Creatomate first makes a strip of the source, as many frames a second as the
+    film has, counted from trim_start: a frame of the source stands on it from the place on that is nearest to its time (a half goes up), and the first one, strictly at
+    or after trim_start, from the beginning. The clip goes on along the strip when a whole frame of the film has gone by since it began, never by a part of one: `time` is
+    cut to a millisecond, or stands between two frames. At less than 100 % speed it shows place n x speed, rounded up; at more than that it runs LATE frames behind, but
+    never slower than the film. The last frame of the trimmed part stands until the clip is over."""
     _, t, trim, speed, until, _ = clip
     ts, first = s['ts'], at_or_after(s['ts'], trim, 1e-4)
     if first is None:
         return None
     last = max(first, bisect.bisect_right(ts, math.floor(until * 1000 + 1e-6) / 1000 + 1e-4) - 1)
     n = max(0, math.floor(round(T * fps) - t * fps + 0.02))
-    if speed == 1:
-        i = at_or_after(ts, ts[first] + n / fps)
-        return i if i is None else min(i, last)
-    stood = first if first == 0 or ts[first] - trim < 1e-3 else first - 1
-    at = ts[stood] + n / fps * speed
-    i = at_or_after(ts, at)
-    if i is None and at < ts[-1] + 0.1:                     # the last frame stands until the next one would come
-        i = len(ts) - 1
-    return None if i is None else min(max(first, i), last)
+    if speed != 1:
+        n = max(n if speed > 1 else 0, math.ceil(speed * (n - (LATE if speed > 1 else 0)) - 1e-6))
+    step = (ts[-1] - ts[0]) / (len(ts) - 1) if len(ts) > 1 else 1 / fps
+    if n > max(0, math.floor((ts[-1] + step - trim) * fps + 0.5) - 1) + (0 if speed == 1 else 3):
+        return None                                         # a clip at another speed keeps its last frame for a moment
+    return min(max(first, bisect.bisect_left(ts, trim + (n + 0.5) / fps - 1e-4) - 1), last)
 
 
 class Reader:
@@ -936,7 +1286,8 @@ def picture(p, srcs, readers, k):
         pic = None
         if x.clip:
             src, *_, box = x.clip
-            s, (w, h) = srcs[src], (box[3] - box[2], box[1] - box[0]) if box else (B.w, B.h)
+            s = srcs[src]
+            w, h = x.look().read(s) if box is False else (box[3] - box[2], box[1] - box[0]) if box else (B.w, B.h)
             pic = readers.get(src, s, wanted(x.clip, s, T, fps), w, h)
         return x.look().put(fr, pic, strength(x.fades, T))
     return over(fr, live[first or 0:], T, 0, show)
@@ -947,6 +1298,8 @@ def part(spec, i, base):
     cv2.setNumThreads(1)
     globals()['FONTS'] = spec['fonts']
     p, (k0, k1) = plan(spec['body']), spec['cuts'][i]
+    for src in p['pictures']:
+        load(src, spec['pictures'][src])
     B, fps = p['B'], p['fps']
     enc = subprocess.Popen([*QUIET, '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{B.w}x{B.h}', '-r', str(fps), '-i', '-', '-map', '0:v', '-c:v', 'libx264',
                             '-preset', PRESET, '-crf', str(CRF), '-maxrate', str(TOP), '-bufsize', str(TOP), '-threads', '1', '-pix_fmt', 'yuv420p', '-bf', '2', '-g', str(2 * fps),
@@ -1001,15 +1354,21 @@ def _render(body, files, base, tmp):
             seen = [T for T in (round(k / fps, 3) for k in range(max(0, int(x.t1 * fps) - 2), min(n, int(x.t1 * fps) + 2))) if x.live(T)]
             if seen and wanted(x.clip, srcs[x.clip[0]], seen[-1], fps) is None:
                 raise Refused('a clip is shown past the end of its source')
+    for u in p['pictures']:
+        load(u, files.get(u) or '')
+    loud = {u: peak(files, u) for u in dict.fromkeys([e['source'] for e in p['own']] + p['fast'])}
+    if any((loud[u] or 0) > SILENT for u in p['fast']):
+        raise Refused('a clip that is heard at another speed')
+    audio = p['audio'] + [e for e in p['own'] if loud[e['source']] is not None]
     jobs = max(1, min(len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1, n // fps))
     cuts = [round(n * i / jobs) for i in range(jobs + 1)]
     spec = os.path.join(tmp, 'spec.json')
     with open(spec, 'w') as f:
-        json.dump({'body': body, 'sources': srcs, 'cuts': list(zip(cuts, cuts[1:])), 'fonts': FONTS}, f)
+        json.dump({'body': body, 'sources': srcs, 'pictures': {u: files[u] for u in p['pictures']}, 'cuts': list(zip(cuts, cuts[1:])), 'fonts': FONTS}, f)
     parts = [subprocess.Popen([sys.executable, os.path.abspath(__file__), spec, str(i)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ENV) for i in range(jobs)]
     wav, out = os.path.join(tmp, 'sound.wav'), base + '.mp4'
     try:
-        snd = audiomix.mix({'duration': p['total'], 'elements': p['audio']}, files, wav, tmp) if p['audio'] else None
+        snd = audiomix.mix({'duration': p['total'], 'elements': audio}, files, wav, tmp) if audio else None
         bad = [i for i, x in enumerate(parts) if x.wait(timeout=1500)]
     finally:
         for x in parts:
@@ -1040,6 +1399,19 @@ def _render(body, files, base, tmp):
     if p['against']:
         film['like'] = likeness(out, *open_video(files, p['against'])[:2], fps, tmp)
     return {'film': film, 'mime': 'video/mp4', 'format': 'mp4', 'width': B.w, 'height': B.h, 'seconds': round(n / fps, 3), 'bytes': os.path.getsize(out), 'path': out}
+
+
+def peak(files, src):
+    """How loud a clip gets, 0-1; None = it has no sound."""
+    path, fmt = open_video(files, src)[:2]
+    try:
+        audiomix.probe(path, fmt)
+    except audiomix.Refused:
+        return None
+    r = subprocess.run([*QUIET, '-f', fmt, '-i', path, '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], capture_output=True, timeout=600, env=ENV)
+    if r.returncode:
+        raise RuntimeError('the sound of a clip cannot be read')
+    return float(np.abs(np.frombuffer(r.stdout, np.int16).astype(np.int32)).max(initial=0)) / 32768
 
 
 def _answer(f, base):
