@@ -39,10 +39,12 @@ def letters(step=9):
     return np.clip(soft * 1.15, 0, 1)[..., None], 0.8 * np.clip(sh, 0, 1)[..., None]
 
 
-def video(path, kind='cards', shown=lambda n: True, wide=0.0, opacity=1.0, fat=0, bar=False):
+def video(path, kind='cards', shown=lambda n: True, wide=0.0, opacity=1.0, fat=0, bar=False, second=0):
     """wide = the darkness of a soft shadow far round the letters, opacity = of the letters, fat = more px per stroke, bar = a black bar of the
-    app that stands under the line for half a second."""
+    app that stands under the line for half a second, second = a second paragraph so many rows below the first."""
     wa, sa = letters(20 if fat else 9)
+    if second:
+        wa, sa = (np.maximum(v, np.roll(v, second, 0)) for v in (wa, sa))
     if fat:
         solid = heal._grow(wa[..., 0] > 0.6, 0, fat, 0, 0)
         wa = np.clip(heal._blur(solid[None].astype(np.float32), 0.5)[0] * 1.15, 0, 1)[..., None]
@@ -118,6 +120,30 @@ class Heal(unittest.TestCase):
         self.assertLess(err.mean(), 6)
         none = self.run_it(body(), name='narrow')[1]
         self.assertLess(none['rows'][1] - none['rows'][0], h['rows'][1] - h['rows'][0])      # no wide shadow, no wide strip
+
+    def test_a_second_paragraph_goes_with_the_first(self):
+        # 3438: «… Results may vary.», an empty line, «Sample outfit shown …»: only the first paragraph was taken off, so the caller blurred both
+        src = os.path.join(self.d, 'two.mp4')
+        clean = video(src, second=28)
+        r, h = self.run_it(body(), src, 'two')
+        self.assertTrue(h['ok'], h)
+        err, rows = self.error(r, h, clean, 15)
+        self.assertGreater(rows, 39)
+        self.assertLess(err.mean(), 6)
+
+    def test_the_rows_of_the_line(self):
+        def mask(*blocks):
+            m = np.zeros((400, 300), bool)
+            for a, b, w in blocks:
+                m[a:b, 20:20 + w] = True
+            return m
+        two = ((100, 120, 200), (128, 148, 90))                                       # two lines of one paragraph
+        self.assertEqual(heal._line(mask(*two), 1.0)[:2], (100, 148))
+        self.assertEqual(heal._line(mask(*two, (190, 210, 150), (218, 238, 60)), 1.0)[:2], (100, 238))     # an empty line, then the next one
+        self.assertEqual(heal._line(mask((58, 78, 80), *two), 1.0)[:2], (58, 148))                           # the paragraph above
+        self.assertEqual(heal._line(mask(*two, (205, 225, 150)), 1.0)[:2], (100, 148))                      # too far away
+        self.assertEqual(heal._line(mask(*two, (180, 220, 60)), 1.0)[:2], (100, 148))                       # letters twice as tall: not the print
+        self.assertEqual(heal._line(mask(*two, (180, 200, 4)), 1.0)[:2], (100, 148))                        # a few light pixels, not a paragraph
 
     def test_letters_one_can_see_through_show_what_is_under_them(self):
         # 1811: letters at 78 % over the black bar at the foot of a phone screen; filled from beside, the bar was gone

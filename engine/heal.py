@@ -47,6 +47,7 @@ WIDER = 130               # the caller's rows may be off by so much (thousandths
 LIMITS = {'min_letters': 700, 'max_fill': 0.40, 'max_rows': 200, 'min_rows': 8, 'gap': 16, 'left': 0.3, 'contrast': 12.0, 'frames': 24}
 EDGE = 30                 # px: letters nearer than this to the end of the rows looked at may be half of the line only
 SHOWN = 0.5               # a frame shows the line when its strength is at least this
+PARA = 2.6                # line heights: a print of two paragraphs has a gap between them (2026-12-25: only the first one was taken off)
 
 
 def _each(f, xs):
@@ -168,19 +169,32 @@ def _fill(img, w):
 
 
 def _line(letters, k):
-    """The rows of the line in the letter mask: runs of rows with letters, lines nearer than LIMITS.gap joined, the fullest block."""
+    """The rows of the line in the letter mask: runs of rows with letters, lines nearer than LIMITS.gap joined, the fullest block, and the
+    paragraphs of the same print above and below it (a gap of up to PARA line heights, lines as tall as its own)."""
     rows = np.flatnonzero(letters.sum(1) >= 3)
     if not len(rows):
         return None
-    best, a, p = None, rows[0], rows[0]
+    blocks, a, p = [], rows[0], rows[0]
     for y in [*rows[1:], None]:
         if y is None or y - p > LIMITS['gap'] * k:
-            n = int(letters[a:p + 1].sum())
-            if best is None or n > best[2]:
-                best = (int(a), int(p) + 1, n)
+            blocks.append((int(a), int(p) + 1))
             a = y
         p = y
-    return best
+
+    def tall(b):                                               # how tall a line of the block is: its runs of rows with letters
+        at = np.diff(np.flatnonzero(np.diff(np.r_[0, letters[b[0]:b[1]].sum(1) >= 3, 0].astype(int))))[::2]
+        return float(np.median(at))
+
+    size = lambda b: int(letters[b[0]:b[1]].sum())
+    i = max(range(len(blocks)), key=lambda j: size(blocks[j]))
+    lo, hi, t = i, i, tall(blocks[i])
+    like = lambda b, gap: gap <= PARA * t and t / 1.7 <= tall(b) <= 1.7 * t and size(b) >= 0.05 * size(blocks[i])
+    while lo and like(blocks[lo - 1], blocks[lo][0] - blocks[lo - 1][1]):
+        lo -= 1
+    while hi + 1 < len(blocks) and like(blocks[hi + 1], blocks[hi + 1][0] - blocks[hi][1]):
+        hi += 1
+    a, b = blocks[lo][0], blocks[hi][1]
+    return a, b, size((a, b))
 
 
 def _knots(v):
