@@ -354,7 +354,8 @@ The caller takes sentences out of a finished video. Two items do its frame work.
   is to be cut, each frame of the row as a tile. The caller reads there on which frame a shot or a caption changes. The answer's `tiles`:
   `{ok, n, rows}`, n = how many frames the video has. With `"sound": 1` (2026-12-25) it adds `sound`: how loud the source is during each of
   these frames, whole dB in the band of a voice (250-3500 Hz), a list per row. A transcript puts the first word after a pause up to a second
-  too early (measured: 0-0.9 s on 14 videos), so the caller asks the sound where a sentence begins and ends.
+  too early (measured: 0-0.9 s on 14 videos), so the caller asks the sound where a sentence begins and ends. `"hiss": 1` adds `hiss`, the same
+  above 4 kHz: a last s, f or t is there and hardly in the band of a voice (measured: 13 of 184 words looked over 0.04-0.2 s too early).
 - `{"cut": 1, "source": URL, "fps": 30, "width": 1080, "height": 1920, "video": [[first, count], [first, count, span], …], "audio": [[at, from,
   secs], …], "level": 1}`: the cut. The picture is runs of source frames back to back; a run with `span` shows only that many source frames in
   its time (1 = a still, half of count = every frame twice), so a caller can cover the frames of a shot that was cut away. The sound is laid
@@ -383,14 +384,22 @@ spoken again.
 
 ### A finished video in Creatomate's place (`engine/film.py`, batch item `{film: 1, …}`, 2026-12-25)
 Creatomate draws one video at a time for a whole account, so a finished one waits behind all others. Here the same body is drawn on a machine of its own.
-- **In:** the caller's Creatomate video body with `"film": 1`: clips, compositions, masks, shapes, words with a shadow or an outline, transcripts, fades, sound.
-  What the engine does not know (any other key, an animation, a font, a letter) is refused before anything is downloaded, and the caller renders in Creatomate.
+- **In:** the caller's Creatomate video body with `"film": 1`: clips (heard or not, at any speed), pictures, compositions, masks, shapes, words with a shadow or an
+  outline, transcripts, fades, blurs, sound. What the engine does not know (any other key, an animation, a font, a letter) is refused before anything is downloaded,
+  and the caller renders in Creatomate.
 - **Out:** the mp4 and `film: {ok, frames, worst, parts, secs}`. The frames are drawn in parts, one per core, each by a program of its own; the file is read back and
   every frame compared with the one that was drawn. `{ok: false, why}` and the caller renders in Creatomate.
-- **The same picture:** the rules (docstring) were read off 114 finished videos. 27 were compared on all 43,633 frames: mean SSIM 0.986-0.992 a video, what two encoders
-  leave of one picture (in one of them Creatomate showed a blurred screen for 4 s, ours does not). 86 on every fifth frame, 9 x 16 tiles each. Of 4,879 texts 95 % stand
-  within 0.05 px of Creatomate's. `"against": URL` compares any new one with a finished file of the same body: `like: {ok, frames, mean, low, worst}`.
-- **What Creatomate does by chance** is not copied: a change that falls exactly on a frame comes one frame late there in one case of six.
+- **The same picture:** the rules (docstring) were read off 152 finished videos of two kinds of body: 114 of words, masks and plates over one clip, and 38 put together
+  from several clips that are heard, an app recording at another speed, a blurred plate, a logo and an end screen. 27 and 38 of them were compared on all 43,633 and
+  58,569 frames: mean SSIM 0.980-0.992 a video, what two encoders leave of one picture (0.978 in one: Creatomate showed a blurred screen for 4 s, ours does not). 86 on
+  every fifth frame, 9 x 16 tiles each. Of 4,879 texts 95 % stand within 0.05 px of Creatomate's.
+  `"against": URL` compares any new one with a finished file of the same body: `like: {ok, frames, mean, low, worst}`.
+- **How a pair was compared:** both files frame by frame, SSIM of the grey picture. A frame under 0.97 is looked at again at a quarter of the size: what two encoders
+  leave of a pavement or of hair is gone there, another picture is not. Then the frame as drawn against Creatomate's, in a crop around what differs. The sound: every
+  clip that is heard against its own source, delay and loudness by correlation.
+- **Not copied** from Creatomate: what it does by chance (a change that falls exactly on a frame comes one frame late there in one case of six) and three faults: a mask
+  without a shape shows the whole picture, the last 4 rows turn see-through under a blurred plate, and a clip shown from the start of an HE-AAC file, as Meta's are, is
+  heard 105-115 ms before its picture.
 - **Speed:** a minute of 1080 x 1920 takes about 45 s on 4 cores.
 - **Only on the farm** (`farm/Dockerfile`): it draws with Skia, HarfBuzz and whole font files in one fixed version. A machine without them refuses the job.
 
@@ -494,4 +503,5 @@ python3 engine/vidloc.py PLAN.json SRC.mp4 /tmp/loc                             
 python3 worker/loc_job.py --spec job.json --work /tmp/loc                         # a loc stage, local files (+ node, playwright)
 python3 worker/media_job.py --body BODY.json --work /tmp/media --out /tmp/mix.wav  # an audio mix (downloads its sources)
 python3 worker/media_job.py --body JOB.json --files MAP.json --work /tmp/media      # a batch {kind: batch, items}, local files
+python3 worker/media_job.py --body JOB.json --answer ANSWER.json --work /tmp/media  # a job without a record, as the farm's second door runs it: hosts its files (FAL_KEY)
 ```

@@ -165,6 +165,41 @@ class Media(unittest.TestCase):
         self.assertEqual((r.job['mix']['state'], r.job['mix']['error'], r.code), ('failed', 'the engine stopped', 1))
 
 
+    def test_a_job_of_no_record_hosts_its_files_and_leaves_its_answer_in_a_file(self):
+        picture = {'output_format': 'png', 'width': 4, 'height': 2, 'elements': [{'type': 'image', 'source': 'https://fal.media/a.png'}]}
+
+        def one(job, error=None):
+            hosted = []
+
+            def draw(body, files, path, info):
+                self.assertFalse(os.path.exists(says))                   # no answer before the end: one that stops halfway leaves none
+                if error: raise error
+                with open(path, 'wb') as f: f.write(b'png')
+                return {'format': 'png', 'bytes': 3}
+            with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as x:
+                for target, name, stub in [(media_job.stills, 'plan', lambda body: body), (media_job.stills, 'render', draw), (media_job, 'fetch_all', lambda urls, *_, **__: {}),
+                                           (media_job, 'host', lambda path, name, mime: hosted.append((name, mime)) or 'https://files.example/' + name)]:
+                    x.enter_context(mock.patch.object(target, name, stub))
+                said = x.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                asks, says = os.path.join(folder, 'job.json'), os.path.join(folder, 'answer.json')
+                with open(asks, 'w') as f: json.dump(job, f)
+                x.enter_context(mock.patch.object(sys, 'argv', ['job', '--body', asks, '--answer', says, '--work', os.path.join(folder, 'work')]))
+                x.enter_context(mock.patch.dict(os.environ, {'GITHUB_RUN_ID': 'fc-7'}))
+                os.environ.pop('AIRTABLE_TOKEN', None)
+                try: code = media_job.main()
+                except SystemExit as e: code = e.code
+                finally: media_job.run_job.LOG.close()
+                with open(says) as f: return json.load(f), hosted, code, said.getvalue()
+        job = {'v': 1, 'kind': 'batch', 'nonce': 'n1', 'items': [{'k': 'a', 'body': picture}]}
+        res, hosted, code, said = one(job)
+        self.assertEqual({k: res[k] for k in ('state', 'ran', 'run', 'renders')}, {'state': 'done', 'ran': 'n1', 'run': 'fc-7', 'renders': 1})
+        self.assertEqual((res['outs'][0]['out'], hosted, code), ('https://files.example/job-alone-a-fc-7.png', [('job-alone-a-fc-7.png', 'image/png')], None))
+        self.assertNotIn('files.example', said)                          # the answer goes to its caller, not into a log
+        res, hosted, code, _ = one(job, RuntimeError('the engine stopped'))
+        self.assertEqual((res['state'], res['error'], res['ran'], hosted, code), ('failed', 'the engine stopped', 'n1', [], 1))
+        self.assertEqual([one({**job, 'items': []})[0][k] for k in ('state', 'why')], ['refused', f'a batch needs 1-{media_job.MAX_ITEMS} items'])
+
+
 class Loc(unittest.TestCase):
     JOB = {'v': 1, 'stage': 'test', 'src': 'https://files.example/a.html', 'out': 'https://files.example/b.html', 'mechanic': 'duel', 'onDone': {'Status': 'Queued'}}
 

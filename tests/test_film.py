@@ -1,6 +1,6 @@
 """engine/film.py on drawn videos (no media files, no network): which frame is seen when, what a mask, a fade, a blur, a box and words do to the picture, what is refused.
 
-The engine itself was checked against 114 finished videos of Creatomate (2026-12-25, the README says how); these tests pin the rules that match came from. They need the
+The engine itself was checked against 152 finished videos of Creatomate (2026-12-25, the README says how); these tests pin the rules that match came from. They need the
 drawing packages and the fonts of the farm's image, elsewhere only the refusal of the whole job is tested:
     pip install -r requirements.txt -r farm/requirements.txt && FILM_FONTS=<folder of the fonts in farm/Dockerfile> python -m unittest tests.test_film"""
 import json, os, subprocess, tempfile, unittest
@@ -12,7 +12,7 @@ import test_cut as tc  # noqa: E402  (puts engine/ and worker/ on the path)
 import film, media_job  # noqa: E402
 
 URL, W, H = tc.URL, tc.W, tc.H
-FLAT = URL.replace('clip', 'flat')
+FLAT, MARK = URL.replace('clip', 'flat'), URL.replace('clip.mp4', 'mark.png')
 SHAPE = {'type': 'shape', 'path': 'M 0 0 L 100 0 L 100 100 L 0 100 Z', 'fill_color': '#ffffff'}
 WORDS = {'type': 'text', 'text': 'HAMBURG', 'font_family': 'Montserrat', 'font_weight': '700', 'fill_color': '#ffffff', 'width': '90%', 'height': '20%', 'font_size_maximum': '12 vmin',
          'x_alignment': '50%', 'y_alignment': '50%'}
@@ -49,11 +49,13 @@ class Film(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.dir = t.name
         self.src, self.flat, self.out = (os.path.join(t.name, x) for x in ('src.mp4', 'flat.mp4', 'out'))
-        self.files = {URL: self.src, FLAT: self.flat}
+        self.files = {URL: self.src, FLAT: self.flat, MARK: os.path.join(t.name, 'mark.png')}
 
     def frames(self, b, *ks):
         """Frames of a film as they are drawn, before any encoding: [(Y, U, V), ...]"""
         p, readers = film.plan(b), film.Readers()
+        for u in p['pictures']:
+            film.load(u, self.files[u])
         srcs = {x.clip[0]: film.source(self.files, x.clip[0]) for x in p['layers'] if x.clip}
         try:
             return [[x.copy() for x in film.picture(p, srcs, readers, k)] for k in ks]
@@ -81,19 +83,56 @@ class Film(unittest.TestCase):
         self.assertEqual((one['film']['parts'], tc.numbers(one['path'])), (1, [*range(30, 90), *range(120, 150)]))
         self.assertLess(max(r['film']['worst'], one['film']['worst']), 2)
 
-    def test_a_source_of_another_rate_is_read_at_the_same_moments(self):
-        for fps, want in ((25, lambda n: -(-n * 25 // 30)), (60, lambda n: 2 * n)):                  # the first frame at or after the moment
+    def test_a_clip_is_a_strip_of_the_films_own_rate(self):
+        """Read off finished films, whole seconds taken away: a frame of the source stands on the strip from the place nearest to its time on, the first one from the
+        beginning. So a clip cut 0.3 or 0.5 of a frame after a frame shows its first one twice."""
+        for fps, trim, want in ((30, 1.01, [31, 31, 32, 33, 34]), (30, 1.55, [47, 47, 48, 49, 50]), (30, 1.09, [33, 34, 35, 36, 37]), (30, 1.16, [35, 36, 37, 38, 39]),
+                                (24, 0, [0, 1, 1, 2, 3, 4, 5, 5]), (24, 1.23, [30, 30, 31, 32, 33, 33, 34, 35]), (24, 2.51, [61, 61, 62, 63, 63, 64, 65, 66]),
+                                (60, 1, [60, 62, 64, 66])):
             tc.video(self.src, fps=fps, sound=False)
-            shown = self.frames(body([clip(1, 0, 1, 1)]), *range(30))
-            self.assertEqual([number(f) for f in shown], [want(30 + n) for n in range(30)], fps)
+            self.assertEqual([number(f) for f in self.frames(body([clip(1, 0, 1, trim)]), *range(len(want)))], want, (fps, trim))
+
+    def test_a_clip_at_another_speed(self):
+        """When the page of a quiz changed in two finished films: the frame of the film -> the frame of the recording the new page begins with. At more than 100 % it
+        comes two frames late, but the clip never goes slower than the film."""
+        recording = {'ts': [i / 30 for i in range(360)]}
+        for speed, seen in ((1.25, {15: 17, 33: 39, 38: 45, 54: 65, 57: 69, 65: 79, 68: 83, 127: 156, 129: 159, 130: 160, 146: 180, 165: 204, 169: 209, 179: 222, 183: 226}),
+                            (0.93, {18: 17, 41: 39, 48: 45, 69: 65, 74: 69, 84: 79, 89: 83, 105: 98, 109: 102, 137: 128, 142: 133, 167: 156})):
+            at = lambda k: film.wanted((URL, 32, 0, speed, 11.9, None), recording, round(32 + k / 30, 3), 30)
+            for k, page in seen.items():
+                self.assertTrue(at(k - 1) < page <= at(k), (speed, k, page, at(k - 1), at(k)))
+        fast = lambda k: film.wanted((URL, 0, 0, 1.25, 11.9, None), recording, round(k / 30, 3), 30)
+        self.assertEqual([fast(k) for k in (0, 1, 2, 9, 10, 11, 12, 14, 15)], [0, 1, 2, 9, 10, 12, 13, 15, 17])
+
+    def test_a_film_has_as_many_frames_as_creatomates(self):
+        self.assertEqual([film.plan(body([{**SHAPE, 'track': 1}], secs))['n'] for secs in (1, 1.15, 1.149, 48.23)], [30, 35, 34, 1447])      # a half is one more
+        b = body([{**SHAPE, 'track': 1, 'time': 0.5, 'duration': 1.5}, {'type': 'audio', 'track': 2, 'time': 0, 'duration': 1, 'source': URL}])
+        del b['duration']                                                                             # as long as what is in it
+        self.assertEqual(film.plan(b)['total'], 2)
+
+    def test_a_clip_is_heard_at_its_own_volume(self):
+        tc.video(self.src)
+        r = self.render(body([clip(1, 0, 1, 1, volume='50%'), clip(1, 1, 1, 3, volume='0%')], 2))
+        x = tc.pcm(r['path'])
+        self.assertAlmostEqual(tc.loud(x, tc.TONES[1], 0.5), 0.05, delta=0.01)
+        self.assertLess(tc.loud(x, tc.TONES[3], 1.5), 0.002)
+        x = tc.pcm(self.render(body([clip(1, 0, 1, 1, volume='100%', audio_fade_out=0.8)]))['path'])     # a straight line down, as at the joints of two finished cuts
+        self.assertAlmostEqual(tc.loud(x, tc.TONES[1], 0.6) / tc.loud(x, tc.TONES[1], 0.1), 0.5, delta=0.04)
+        r = self.render(body([clip(1, 0, 1, 1, volume='100%', speed='125%', trim_duration=1.25)]))      # its sound would have to be made faster
+        self.assertIn('heard at another speed', r['film']['why'])
+        tc.video(self.src, amp=0)
+        self.assertTrue(self.render(body([clip(1, 0, 1, 1, volume='100%', speed='125%', trim_duration=1.25)]))['film']['ok'])
+        tc.video(self.src, sound=False)                                                               # a clip that has no sound at all
+        self.assertTrue(self.render(body([clip(1, 0, 1, 1, volume='100%')]))['film']['ok'])
 
     def test_a_start_rounded_past_a_frame_begins_with_the_next_one(self):
-        """A frame of 14.16667 s is before a trim_start of 14.167: four clips of four began with the one after it."""
+        """A frame of 14.16667 s is before a trim_start of 14.167: four clips of four began with the one after it. That one stands for two frames then: over the whole clip
+        the frames fit so (2.45 to 2.54 grey levels off in three clips) and not one earlier (2.83 to 4.69)."""
         tc.video(self.src, sound=False)
-        for trim, first in ((0.667, 21), (0.666, 20), (2 / 3, 20), (0.7, 21)):
-            self.assertEqual([number(f) for f in self.frames(body([clip(1, 0, 1, trim)]), 0, 1, 7)], [first, first + 1, first + 7], trim)
-        b = body([clip(1, 0, 1, 1.067, trim_duration=0.999)], 1)                                        # and its last frame stands when the next is past the trimmed part
-        self.assertEqual([number(f) for f in self.frames(b, 0, 27, 28, 29)], [33, 60, 61, 61])
+        for trim, want in ((0.667, [21, 21, 27]), (0.666, [20, 21, 27]), (2 / 3, [20, 21, 27]), (0.7, [21, 22, 28])):
+            self.assertEqual([number(f) for f in self.frames(body([clip(1, 0, 1, trim)]), 0, 1, 7)], want, trim)
+        b = body([clip(1, 0, 1, 1.067, trim_duration=0.999)], 1)
+        self.assertEqual([number(f) for f in self.frames(b, 0, 27, 28, 29)], [33, 59, 60, 61])
 
     def test_a_clip_that_begins_just_before_a_frame_begins_there(self):
         """0.765 s is 0.05 of a frame before frame 23: the clip shows its first frame then, not already the next one (22 clips measured)."""
@@ -133,6 +172,60 @@ class Film(unittest.TestCase):
         k = lambda p: 2 * p * p if p < .5 else 1 - 2 * (1 - p) ** 2
         for v, p in zip(got, [0, .2, .4, .6, .8, 1, 1, 1, .8, .6, .4, .2]):
             self.assertAlmostEqual(v, 16 + 219 * k(p), delta=1.6)
+
+    def test_a_fade_that_begins_fast_and_a_colour_that_changes(self):
+        """Creatomate's file of the packshot: 0.6 s, quadratic-out, its strength frame by frame. And six captions that turn from one colour into another."""
+        out = {'type': 'composition', 'track': 1, 'time': 0, 'duration': 1, 'elements': [{**SHAPE, 'track': 1}],
+               'animations': [{'type': 'fade', 'time': 0, 'duration': 0.6, 'easing': 'quadratic-out'}]}
+        for f, p in zip(self.frames(body([out]), 0, 2, 4, 6, 8, 11, 14, 18), (0, 0.211, 0.394, 0.556, 0.692, 0.849, 0.951, 1)):
+            self.assertAlmostEqual((float(f[0][100, 90]) - 16) / 219, p, delta=0.006)
+        turns = {**SHAPE, 'track': 1, 'fill_color': [{'time': 0, 'value': '#000000'}, {'time': 0.2, 'value': '#000000'}, {'time': 0.6, 'value': '#ffffff'}]}
+        k = lambda p: 2 * p * p if p < .5 else 1 - 2 * (1 - p) ** 2
+        for f, p in zip(self.frames(body([turns]), 3, 6, 9, 12, 15, 18, 25), (0, 0, .25, .5, .75, 1, 1)):
+            self.assertAlmostEqual((float(f[0][100, 90]) - 16) / 219, k(p), delta=0.006)
+        with self.assertRaises(film.Refused):
+            film.plan(body([{**turns, 'fill_color': [{'time': 0, 'value': '#000000', 'easing': 'linear'}]}]))
+
+    def test_a_group_with_a_place_of_its_own(self):
+        """Shares are of the group, a vmin is of the film: the corners of the logo's plate in four films. A group shown larger grows from its anchor."""
+        box = {**SHAPE, 'track': 1, 'width': '50%', 'height': '50%'}
+        group = {'type': 'composition', 'track': 1, 'time': 0, 'duration': 1, 'x': '50%', 'y': '50%', 'width': '40%', 'height': '50%', 'elements': [box]}
+        ink = lambda e: tuple(int(v) for q in np.nonzero(self.frames(body([e]), 0)[0][0][::, ::] > 128)[::-1] for v in (q.min(), q.max()))
+        self.assertEqual(ink(group), (72, 107, 120, 199))
+        self.assertEqual(ink({**group, 'x_scale': '200%', 'y_scale': '200%'}), (54, 125, 80, 239))
+        self.assertEqual(ink({**group, 'x_scale': '200%', 'y_scale': '200%', 'y_anchor': '100%', 'y': '75%'}), (54, 125, 0, 159))
+        round_ = {**group, 'elements': [{**box, 'width': '100%', 'height': '100%', 'border_radius': '10 vmin'}]}
+        y = self.frames(body([round_]), 0)[0][0]                                                      # 72 x 160 px from (54, 80) on, corners of 18 px, not of 7.2
+        self.assertEqual([int(y[80 + d, 54 + d]) for d in (0, 4, 7, 20)], [16, 16, 235, 235])
+        with self.assertRaisesRegex(film.Refused, 'round corners'):
+            film.plan(body([{**SHAPE, 'track': 1, 'path': 'M 0 0 L 100 50 L 0 100 Z', 'border_radius': 5}]))
+
+    def test_a_clip_in_a_box_of_any_size(self):
+        """It covers the box, what goes over is cut off, and a box between two pixels has soft edges."""
+        flat(self.flat, 200, 320, 320, sides=60)
+        y = self.frames(body([clip(1, 0, 1, source=FLAT, width=81, height=160.5, x=60, y=100)]), 0)[0][0]     # 160.5 x 160.5 behind it: 81 of them are seen, no black side
+        rows, cols = y[:, 60] > 128, y[100] > 128
+        self.assertEqual((int(rows.sum()), int(cols.sum()), sorted({*map(int, y[100, 21:99])})), (160, 80, [200]))
+        self.assertAlmostEqual(int(y[100, 19]), (200 + 16) / 2, delta=2)                              # 19.5: half of a pixel
+        tc.video(self.src, sound=False)
+        y = self.frames(body([clip(1, 0, 1, 1, width='150%', height='150%')]), 5)[0][0]              # larger than the frame: its middle
+        self.assertEqual(y.shape, (H, W))
+        small = self.frames(body([clip(1, 0, 1, source=FLAT, width=40, height=40)]), 0)[0][0]         # an eighth of its size is read as small as that: no stripes
+        self.assertEqual((int(small[160, 90]), int(small[160, 72]), int(small[100, 90])), (200, 16, 16))
+
+    def test_a_picture_is_drawn_as_large_as_its_box_lets_it(self):
+        im = np.zeros((40, 80, 4), np.uint8); im[:, :, 3] = 255; im[:, 40:, :3] = 255; im[:20, :40, 3] = 0      # black | white, its upper left quarter is see-through
+        film.cv2.imwrite(self.files[MARK], im)
+        flat(self.flat, 126)
+        e = {'type': 'image', 'track': 2, 'time': 0, 'duration': 0.5, 'source': MARK, 'fit': 'contain', 'width': 120, 'height': 200, 'x': '50%', 'y': '50%'}
+        a, b = self.frames(body([clip(1, 0, 1, source=FLAT), e]), 0, 20)
+        y = a[0]                                                                                      # 120 x 60 px from (30, 130) on
+        self.assertEqual([int(y[p]) for p in ((140, 60), (180, 60), (160, 120), (125, 90), (195, 90))], [126, 16, 235, 126, 126])
+        self.assertEqual(int(b[0][180, 60]), 126)
+        self.assertEqual(film.sources(body([e])), [MARK])
+        with open(self.files[MARK], 'wb') as f:
+            f.write(b'<svg/>')
+        self.assertIn('not a png', self.render(body([e]))['film']['why'])
 
     def test_a_mask_lets_through_what_lies_below_it_in_its_group(self):
         flat(self.flat, 180)
@@ -201,6 +294,117 @@ class Film(unittest.TestCase):
         self.assertLess(max(abs(x - y) for x, y in zip(a, b)), 3, (a, b))                             # the same green, whatever it was written in
         drawn = [int(x[60, 60]) for x in self.frames(body([{**SHAPE, 'track': 1, 'fill_color': '#20C040'}]), 0)[0]]
         self.assertLess(max(abs(x - y) for x, y in zip(a, drawn)), 3, (a, drawn))
+
+    # ── the old blur (blur_radius, blur_mode box) ──
+    def test_the_old_blur_is_klingemanns(self):
+        """His code as he wrote it, with the numbers of his table for a radius of 4, against ours: a picture with see-through parts, three rounds."""
+        def his(px, r, mul, shift, rounds=3):
+            px, (h, w) = px.astype(int), px.shape[:2]
+            for _ in range(rounds):
+                far, out = px[np.clip(np.arange(-r, h + r), 0, h - 1)][:, np.clip(np.arange(-r, w + r), 0, w - 1)], np.zeros_like(px)
+                for y in range(h):
+                    for x in range(w):
+                        s = far[y:y + 2 * r + 1, x:x + 2 * r + 1].sum((0, 1)) * mul >> shift
+                        out[y, x] = [*(min(255, round(v * 255 / s[3])) for v in s[:3]), s[3]] if s[3] else 0
+                px = out
+            return px
+        px = np.random.default_rng(1).integers(0, 256, (26, 34, 4), dtype=np.uint8)
+        px[:, :, 3] = 255; px[:, 20:, 3] = 90; px[18:, :, 3] = 0
+        blur, want = film.Haze(4, px[:, :, 3]), his(px, 4, 203, 14)
+        got = np.dstack([blur.colours(px[:, :, :3]), blur.alpha]).astype(int)
+        self.assertLessEqual(int(np.abs(got - want)[want[:, :, 3] > 0].max()), 1)
+        self.assertGreater(float((got == want)[want[:, :, 3] > 0].mean()), 0.999)
+
+    def test_what_stands_near_something_see_through_turns_lighter(self):
+        """The page of the quiz under the plate of the fine print: the colour is divided by the opacity in every round."""
+        alpha = np.full((60, 60), 255, np.uint8); alpha[:, 30:] = 0
+        blur = film.Haze(6, alpha)
+        grey = blur.colours(np.full((60, 60, 3), 100, np.uint8) * (alpha > 0)[..., None])[30, :, 0].astype(int)
+        self.assertEqual(int(blur.alpha[30, 5]), 255)
+        self.assertAlmostEqual(int(grey[5]), 100, delta=1)
+        self.assertGreater(int(grey[32]), 125)
+        self.assertTrue(np.all(np.diff(grey[10:40]) >= 0), grey[10:40])
+
+    def test_the_radius_and_the_place_on_the_canvas_of_a_group(self):
+        """Solved from finished films: a group of 469.152 x 926.976 shown three times larger is blurred by 24 where 25 was asked, and stands 1.02 of its pixels higher (33
+        films); one of 359.964 x 639.936 does neither (three films); one as large as the film is as it says."""
+        e = lambda r, **k: {'type': 'video', 'blur_radius': r, 'blur_mode': 'box', **k}
+        size = lambda w, h, k=3: film.Frame(w, h, 30, (0, 0, k, k), (1080, 1920))
+        for w, h, asked, got, up in ((469.152, 926.976, 25, 24, 1.024), (469.152, 888.576, 24, 23, None), (359.964, 639.936, 7, 7, 0.064), (1080, 1920, 25, 25, 0)):
+            self.assertEqual(film.haze_of(e(asked), size(w, h)), got)
+            if up is not None:
+                self.assertAlmostEqual(float(film.onto(size(w, h))[1, 2]), 1 - 3 * up, delta=0.001)
+        for wrong in (e(2.5), e(500), e(9, blur_mode='stack'), {'type': 'video', 'blur_radius': 9}):
+            with self.assertRaisesRegex(film.Refused, 'blur'):
+                film.plan(body([clip(1, 0, 1, **{k: v for k, v in wrong.items() if k != 'type'})]))
+
+    def test_a_clip_and_a_drawing_under_the_old_blur(self):
+        flat(self.flat, 200, sides=60)
+        sharp, soft = (self.frames(body([clip(1, 0, 1, source=FLAT, **k)]), 0)[0][0].astype(float) for k in ({}, {'blur_radius': 8, 'blur_mode': 'box'}))
+        want = sharp[160]
+        for _ in range(3):
+            want = np.convolve(np.pad(want, 8, 'edge'), np.ones(17) / 17, 'valid')
+        self.assertLess(float(np.abs(soft[160] - want).max()), 2.5)                                    # up to one and a half grey levels darker: whole numbers, three times
+        self.assertLess(float(np.abs(soft[2] - soft[160]).max()), 0.6)                                 # beyond the edge the last pixel goes on
+        box = {'type': 'composition', 'track': 1, 'time': 0, 'duration': 1, 'blur_radius': 8, 'blur_mode': 'box',
+               'elements': [{**SHAPE, 'track': 1, 'width': 60, 'height': 60}]}
+        y = self.frames(body([box]), 0)[0][0].astype(float)
+        self.assertAlmostEqual(y[160, 60], (235 + 16) / 2, delta=8)                                    # half of it at its own edge
+        self.assertGreater(y[160, 90], 225)
+        self.assertRaisesRegex(film.Refused, 'more than drawings', film.plan, body([{**box, 'elements': [clip(1, 0, 1)]}]))
+
+    def test_colours_under_the_old_blur_are_ffmpegs(self):
+        """It is given red, green and blue by ffmpeg's fast way, which cuts each part down to a whole number: bit for bit the same."""
+        rng, w, h = np.random.default_rng(2), 64, 48
+        y, u, v = rng.integers(16, 236, (h, w), np.uint8), *(rng.integers(80, 176, (h // 2, w // 2), np.uint8) for _ in range(2))
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{w}x{h}', '-i', '-', '-vf', 'format=rgb24', '-f', 'rawvideo', '-'],
+                           input=b''.join(x.tobytes() for x in (y, u, v)), capture_output=True, check=True).stdout
+        self.assertTrue(np.array_equal(film.red_green_blue([y, u, v]), np.frombuffer(r, np.uint8).reshape(h, w, 3)))
+
+    # ── shadows ──
+    def test_a_shadow_is_a_gaussian_of_055_of_its_blur(self):
+        """One width for boxes and letters, with an outline or without (63 texts and 8 plates of finished films)."""
+        cast = {**SHAPE, 'fill_color': '#000000', 'shadow_color': '#ffffff', 'shadow_blur': 20, 'width': 100, 'height': 200, 'track': 1}
+        row = (self.frames(body([cast]), 0)[0][0][160].astype(float) - 16) / 219                       # outside the box: 1 - Phi(d / 11)
+        for d, want in ((2, 0.428), (6, 0.293), (11, 0.159), (18, 0.051)):
+            self.assertAlmostEqual((row[139 + d] + row[140 + d]) / 2, want, delta=0.02)
+
+    def test_what_casts_a_shadow_is_a_picture_of_its_own_between_the_pixels(self):
+        """It begins 1.5 blurs left of the shape and above it, moved by the shadow, on no whole pixel of the film: its edges are softer by just that part."""
+        box = {**SHAPE, 'width': 100, 'height': 200, 'track': 1}
+        row = lambda **k: (self.frames(body([{**box, **k}]), 0)[0][0][160].astype(float) - 16) / 219
+        self.assertEqual([round(float(v), 2) for v in row()[38:42]], [0, 0, 1, 1])
+        none = {'shadow_color': 'rgba(255,255,255,0)', 'shadow_blur': 10}
+        self.assertEqual([round(float(v), 2) for v in row(**none)[38:42]], [0, 0, 1, 1])               # 40 - 15: on a pixel
+        for x in (0.25, 0.5):
+            got = row(**none, shadow_x=x)[38:42]
+            for v, want in zip(got, (0, x * (1 - x), 1 - x * (1 - x), 1)):
+                self.assertAlmostEqual(float(v), want, delta=0.02)
+        words = {**WORDS, 'track': 1, 'font_size': '12 vmin'}
+        a, b = (self.frames(body([{**words, **k}]), 0)[0][0].astype(float) - 16 for k in ({}, none))
+        self.assertAlmostEqual(float(b.sum() / a.sum()), 1, delta=0.01)                                # as much ink, in the same place, softer
+        for axis in (0, 1):
+            middle = lambda z: float((z.sum(axis) * np.arange(z.shape[1 - axis])).sum() / z.sum())
+            self.assertAlmostEqual(middle(a), middle(b), delta=0.15)
+        self.assertLess(float((b ** 2).sum()), float((a ** 2).sum()) * 0.97)
+
+    def test_the_plate_of_a_text_casts_its_shadow_and_the_letters_on_it_none(self):
+        """A headline of a finished film. The picture of its own begins at the plate then: where that is a whole pixel, nothing gets softer."""
+        on = {**WORDS, 'track': 1, 'font_size': '12 vmin', 'background_color': '#808080'}
+        _, rows, _, _, up, *_ = film.stand(on, film.Frame(W, H))
+        far = 1.5 * 10 + 21.6 / 4 + 0.05 * 1.8                                                         # the blur, the room a text's box has round its letters
+        pad = {'background_x_padding': (rows[0][1] - far) % 1 + 8, 'background_y_padding': (rows[0][3] - up - far) % 1 + 8}
+        draw = lambda **k: self.frames(body([{**on, **pad, **k}]), 0)[0][0].astype(int)
+        plain, none, cast = draw(), draw(shadow_color='rgba(255,255,255,0)', shadow_blur=10), draw(shadow_color='#ffffff', shadow_blur=10)
+        self.assertLessEqual(abs(plain - none).max(), 1)
+        half = draw(shadow_color='rgba(255,255,255,0)', shadow_blur=10, background_x_padding=pad['background_x_padding'] + 0.5)
+        self.assertGreater(abs(plain - half)[150:170, 45:135].max(), 20)
+        ys, xs = np.where(plain > 60)
+        x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+        self.assertLessEqual(abs(plain - cast)[y0 + 1:y1, x0 + 1:x1].max(), 1)                          # on the plate no halo round the letters
+        for y, x in ((160, x0 - 4), (160, x1 + 4), (y0 - 4, 90), (y1 + 4, 90)):
+            self.assertEqual(plain[y, x], 16)
+            self.assertGreater(cast[y, x], 60)
 
     # ── words ──
     def ink(self, *elements, k=0):
@@ -321,21 +525,26 @@ class Film(unittest.TestCase):
         ok, words, shape = clip(1, 0, 1), {**WORDS, 'track': 2}, {**SHAPE, 'track': 3}
         plan = lambda b: media_job.batch_plan({'items': [{'k': 'v', 'body': b}]})
         self.assertEqual(plan(body([ok, words, shape]))[0][1], 'film')
+        nothing = {'id': 'x', 'visible': True, 'dynamic': ['source'], 'animations': []}       # words that change nothing
+        same = [film.plan(body([{**ok, **k}, words, shape])) for k in ({}, nothing)]
+        self.assertEqual(*([(x.t0, x.t1, x.clip) for x in p['layers']] for p in same))
+        self.assertEqual(len(film.plan(body([ok, {**words, 'visible': False}, shape]))['layers']), 2)
         self.assertEqual(film.sources(body([ok, {'type': 'audio', 'track': 9, 'source': FLAT, 'time': 0, 'duration': 1}], against=URL.replace('clip', 'theirs'))),
                          [URL, FLAT, URL.replace('clip', 'theirs')])
         wrong = [body([ok], film=2), body([ok], film=True), body([ok], output_format='gif'), body([ok], width=181), body([ok], frame_rate=29.97), body([ok], more=1), body([]), body([ok], 0), body([ok], 301),
-                 body([ok], against='http://x/a.mp4'), body([{**ok, 'type': 'image'}]), body([None]), body('x'), body([{**words, 'animations': 5}]), body([{**shape, 'path': None}]),
+                 body([ok], against='http://x/a.mp4'), body([{**ok, 'type': 'image'}]), body([{'type': 'image', 'track': 1, 'source': MARK}]), body([None]), body('x'), body([{**words, 'animations': 5}]), body([{**shape, 'path': None}]),
                  body([{k: v for k, v in ok.items() if k != 'track'}]), body([{k: v for k, v in ok.items() if k != 'duration'}]), body([ok, {k: v for k, v in ok.items() if k != 'time'}])]
-        for k in ({'volume': '100%'}, {'visible': True}, {'fit': 'contain'}, {'source': 'file:///etc/passwd'}, {'speed': '5%'}, {'trim_duration': 0.5}, {'x': '10%'}, {'width': 91, 'height': 80, 'fit': 'fill'},
-                  {'blur': 'soft'}, {'color_overlay': 'red'}, {'mask_mode': 'alpha'}, {'animations': []}, {'time': float('nan')}, {'time': -1}):
+        for k in ({'volume': 'loud'}, {'visible': 'no'}, {'fit': 'contain'}, {'source': 'file:///etc/passwd'}, {'speed': '5%'}, {'trim_duration': 0.5}, {'x': '10%', 'blur': 5}, {'width': 91, 'height': 80, 'fit': 'fill'},
+                  {'blur': 'soft'}, {'color_overlay': 'red'}, {'mask_mode': 'alpha'}, {'animations': [{'type': 'fade', 'time': 0, 'duration': 1, 'easing': 'bounce-out'}]}, {'time': float('nan')}, {'time': -1}):
             wrong.append(body([{**ok, **k}]))
         for k in ({'font_family': 'Papyrus'}, {'font_family': '../..'}, {'font_weight': '650'}, {'text': 'ひと'}, {'text': '[size 20]a[/size]'}, {'fill_color': 'white'}, {'letter_spacing': '5%'},
                   {'transcript_effect': 'karaoke', 'transcript_source': []}, {'animations': [{'type': 'scale', 'time': 0, 'duration': 1}]}, {'animations': [{'type': 'fade', 'time': 0.5, 'duration': 1}]},
-                  {'text': None}, {'width': '2 em'}, {'font_size': 0}):
+                  {'text': None}, {'width': '2 em'}, {'font_size': 0}, {'background_color': 'rgba(0,0,0,0.6)', 'shadow_color': '#000000'}):
             wrong.append(body([ok, {**words, **k}]))
         for k in ({'path': 'M 0 0 Q 1 1 2 2'}, {'path': 'M 0'}, {'fill_mode': 'radial'}, {'mask_mode': 'luma'}, {'rotation': 5}):
             wrong.append(body([ok, {**shape, **k}]))
-        wrong += [body([{**shape, 'mask_mode': 'alpha', 'track': 1}, words]),                          # a layer over a mask
+        wrong += [body([{'type': 'composition', 'track': 1, 'elements': [{**ok, 'volume': '100%'}]}]),          # a clip that is heard in a group
+                  body([{**shape, 'mask_mode': 'alpha', 'track': 1}, words]),                          # a layer over a mask
                   body([{'type': 'composition', 'track': 1, 'elements': [{**words, 'mask_mode': 'alpha'}, ok]}]),
                   body([ok, {'type': 'audio', 'track': 9, 'source': URL, 'time': 0, 'duration': 1, 'audio_fade_in': 'x'}])]
         for b in wrong:
