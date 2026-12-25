@@ -13,8 +13,13 @@ How wide the black line is, by direction (a shadow makes it wider below), is mea
 can have a soft shadow: a share of black, the letters' shape blurred. Where a page comes or goes over a picture that stands still, the same pixels with and
 without it tell how much (`shade_of`), and it is taken off by that sum. What the sum does not explain there, a coloured box behind the word that is spoken, is
 no caption for this file: the video is told so and nothing is touched (`off_by`).
-The pixels of the letters and their line come from the frames beside, lift.Fill, as with every caption."""
-import collections, math
+The pixels of the letters and their line come from the frames beside, lift.Fill, as with every caption.
+
+Letters with a shadow and no line (2026-12-25: one original in nine): where the first search gives nothing that can be taken off, a second one takes a white piece for
+a letter when the ring round it is only darker than white, on the rows of the captions' own size (`SOFT`). That says less about a piece, so the rows, the type's height
+and the middle must hold as before, and what tells in the end is the same sum: the shadow's shape is fitted on the pairs of frames with and without a page
+(`cast_of`), and when the picture without its page is not the one beside, nothing is touched."""
+import collections, functools, math
 
 import numpy as np
 
@@ -22,6 +27,7 @@ WHITE, BLACK, TINT = 35, 20, 14     # grey levels: a letter is this near to whit
 NEAR, UPTO = 2.2, 4.2               # pixels at 1080: the ring round a white piece that is looked at
 RINGED, DOTTED, SMALL = 0.6, 0.45, 6              # the share of it that is black round a letter, and round a dot or a comma beside one; and pixels at 1080: a piece less tall is no letter and no dot
 TALL = 0.55, 1.6                    # a letter's height, in heights of the type (a capital's; of a caption in small letters an "n"'s, and its "g" is half as tall again); the dots, commas and quotes beside them are less
+DOT = 0.5                           # heights: a dot, a comma or a quote beside letters with only a shadow is no larger
 GAP, BY = 0.9, 0.5                  # between two letters of a line there is less than so many heights; and a dot or a comma stands so near to one
 MIDDLE = 0.6                        # heights the middle of a line may be off the middle of all
 FAR, ROOM = 20, 0.35                # pixels at 1080 from the letters: up to where their line is looked for; seconds round a line's time in which it is looked for
@@ -32,25 +38,32 @@ REACH = 90                          # pixels at 1080: how far a shadow is looked
 CALM = 2.0                          # grey levels: a picture that stands still
 EDGE, ISLE = 3.0, 500                # pixels at 1080: the soft edge and the encoder's ringing round the line; and a piece of the picture the letters close in is hidden too, up to this many pixels
 DEEP = 0.42                         # a shadow that takes more than this leaves too little to bring back
+SOFT = 45, 20                       # grey levels under white: the ring round a letter that has only a shadow is darker than that, the letter itself is lighter than this
+OWN = 0.7                           # of the captions' height: a line that was read less tall is no caption (fine print has the same letters, small)
+TRIED = 6000                        # pixels of a pair of frames on which a shadow is tried, half of them right beside the letters
+HARD, HARDEST = 0.93, 9             # the picture beside a letter has less than this of its light when a second, hard shadow stands there, so many pixels at 1080 far at most
 OFF, MOST = 10, 0.06                # grey levels the picture without its page may be off, and on which share of the pixels round the letters
 
 
 def pieces(F, V, y0, y1, k, cv2):
-    """The white pieces on the rows y0..y1 (even) of a frame -> (their numbers on the pixels, [x, y, w, h, size], the share of the ring that is black)"""
+    """The white pieces on the rows y0..y1 (even) of a frame -> (their numbers on the pixels, [x, y, w, h, size], the share of the ring that is black, and
+    for a dot: beside letters with only a shadow it has a weaker one)"""
     Y = F[0][y0:y1]
-    w = Y >= V['hi'] - WHITE
+    w = Y >= V['hi'] - V.get('white', WHITE)
     for P in F[1:]:
         w &= np.repeat(np.repeat(np.abs(P[y0 // 2:y1 // 2].astype(np.int16) - 128) <= TINT, 2, 0), 2, 1)
     w = w.astype(np.uint8)
     n, lab, st, _ = cv2.connectedComponentsWithStats(w, connectivity=8)
     if n < 2:
-        return lab, st, np.zeros(n)
+        return lab, st, np.zeros(n), np.zeros(n)
     far, near = cv2.distanceTransformWithLabels(1 - w, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_CCOMP)
     name = np.zeros(int(near.max()) + 1, int)
     name[near[w > 0]] = lab[w > 0]
     ring = (far > NEAR * k) & (far <= UPTO * k)
     of = name[near[ring]]
-    return lab, st, np.bincount(of, Y[ring] <= V['lo'] + BLACK, n) / np.maximum(1, np.bincount(of, minlength=n))
+    share = lambda level: np.bincount(of, Y[ring] <= level, n) / np.maximum(1, np.bincount(of, minlength=n))
+    black = share(V.get('ring', V['lo'] + BLACK))
+    return lab, st, black, share(V['hi'] - V['white'] - 8) if 'white' in V else black
 
 
 def lines_on(F, V, rows, tall, k, cv2):
@@ -60,10 +73,14 @@ def lines_on(F, V, rows, tall, k, cv2):
         t, b = max(0, int(y0 - tall)) // 2 * 2, min(H, int(y1 + tall) + 2) // 2 * 2
         if b - t < 8:
             continue
-        lab, st, ring = pieces(F, V, t, b, k, cv2)
+        lab, st, ring, weak = pieces(F, V, t, b, k, cv2)
         ok = ring >= DOTTED                     # (a letter beside sure ones may be less sure: white cloth behind a thin line)
         ok[0] = False
         x, y, w, h = (st[:, i] for i in range(4))
+        dots = weak >= DOTTED
+        dots[0] = False
+        if 'white' in V:                        # (a strip of a white page between a shadow and the page's edge is no dot)
+            dots &= (w <= DOT * tall) & (h <= DOT * tall)
         big = ok & (h >= TALL[0] * tall) & (h <= TALL[1] * tall) & (w <= 2.2 * tall) & (y + t + h / 2 >= y0) & (y + t + h / 2 <= y1)
         mid = y + t + h / 2
         dash = ok & (h <= 0.35 * tall) & (w >= 0.3 * tall) & (w <= 1.5 * tall) & (mid >= y0 + 0.25 * (y1 - y0)) & (mid <= y1 - 0.15 * (y1 - y0))
@@ -82,7 +99,7 @@ def lines_on(F, V, rows, tall, k, cv2):
             if (l, r, u + t) in seen:                   # (rows that were read twice)
                 continue
             seen.add((l, r, u + t))
-            more = ok & ~big & (np.maximum(w, h) >= SMALL * k) & (h <= TALL[1] * tall) & (x + w > l - BY * tall) & (x < r + BY * tall) & (y >= u - 0.35 * tall) & (y + h <= foot + 0.45 * tall)
+            more = dots & ~big & (np.maximum(w, h) >= SMALL * k) & (h <= TALL[1] * tall) & (x + w > l - BY * tall) & (x < r + BY * tall) & (y >= u - 0.35 * tall) & (y + h <= foot + 0.45 * tall)
             m = np.isin(lab, np.concatenate([g, np.nonzero(more)[0]]))
             ys, xs = np.nonzero(m)
             # beyond a letter's black line stands the picture. Where that is black as well (a button, a coat) only the rows and the middle tell
@@ -101,7 +118,7 @@ def type_of(F, V, read, k, cv2):
         t, u = max(0, int(y0)) // 2 * 2, min(len(f[0]), int(y1) + 2) // 2 * 2
         if u - t < 8:                               # (OpenCV crashes on a picture without rows)
             continue
-        lab, st, ring = pieces(f, V, t, u, k, cv2)
+        lab, st, ring, _ = pieces(f, V, t, u, k, cv2)
         ok = (ring >= RINGED) & (st[:, 3] > 0.35 * (y1 - y0)) & (st[:, 0] < x1) & (st[:, 0] + st[:, 2] > x0) & (st[:, 2] < 1.6 * (y1 - y0))
         ok[0] = False
         if ok.sum() > 1:
@@ -148,7 +165,7 @@ class Page:
         self.rc = [f(v) for f, v in zip((min, max, min, max), zip([x0 - far, x1 + far, y0 - far, y1 + far], *self.read))]
         self.cov = np.float32(line)                                 # (lift.py sorts the pages by the size of their box)
         self.line, self.rim = line > 0, np.zeros_like(m)
-        self.dark = shadow(line, shade, cv2) if shade else None
+        self.dark = cast(m, line, shade, cv2) if shade else None
         return self
 
     def keep_off(self, stay):
@@ -160,7 +177,7 @@ class Page:
         """What else is as black as the letters' line right beside it on nearly all its frames: the points of sharp corners reach further than its sides"""
         a, b, c, d = self.bx
         some = self.on[::max(1, len(self.on) // 7)]
-        black = np.mean([F[n][0][c:d, a:b] <= V['lo'] + 1.5 * BLACK for n in some], 0) > 0.8
+        black = np.mean([F[n][0][c:d, a:b] <= V['lo'] + 1.5 * BLACK for n in some], 0) > 0.8 if 'ring' not in V else np.zeros(self.line.shape, bool)
         disc = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(round(r)) + 1,) * 2)
         line = self.line.astype(np.uint8)
         line |= (black & (cv2.dilate(line, disc(9 * k)) > 0)).astype(np.uint8)
@@ -197,6 +214,22 @@ def stamped(m, wide, cv2):
     return cv2.dilate(m, (np.hypot(x, y) <= reach + 0.3).astype(np.uint8)[::-1, ::-1])
 
 
+def nearest(m, cv2):
+    """How far each pixel is from the letters m, and from which of their pixels -> (off, its number, their rows, their columns)"""
+    off, near = cv2.distanceTransformWithLabels((~m).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    ys, xs = np.nonzero(m)
+    fy, fx = np.zeros(int(near.max()) + 1, int), np.zeros(int(near.max()) + 1, int)
+    fy[near[ys, xs]], fx[near[ys, xs]] = ys, xs
+    return off, near, fy, fx
+
+
+def around(m, cv2):
+    """How far each pixel is from the letters m, and in which of WAYS directions"""
+    off, near, fy, fx = nearest(m, cv2)
+    y, x = np.indices(m.shape)
+    return off, np.rint(np.arctan2(y - fy[near], x - fx[near]) / (2 * math.pi) * WAYS).astype(int) % WAYS
+
+
 def line_of(F, V, pages, k, cv2):
     """How far the black line reaches from the letters' edge in each of WAYS directions, over the pages on bright ground -> [pixels, ...]; None = it cannot be told"""
     far = int(FAR * k)
@@ -207,10 +240,7 @@ def line_of(F, V, pages, k, cv2):
         a, b, c, d = max(0, x0 - far - 4), min(Y.shape[1], x1 + far + 4), max(0, y0 - far - 4), min(Y.shape[0], y1 + far + 4)
         m = np.zeros((d - c, b - a), bool)
         m[y0 - c:y1 - c, x0 - a:x1 - a] = p.ink
-        off, near = cv2.distanceTransformWithLabels((~m).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
-        ys, xs = np.nonzero(m)
-        fy, fx = np.zeros(int(near.max()) + 1, int), np.zeros(int(near.max()) + 1, int)
-        fy[near[ys, xs]], fx[near[ys, xs]] = ys, xs
+        off, near, fy, fx = nearest(m, cv2)
         y, x = np.nonzero((off > 0.7) & (off <= far))
         # the pixel straight across from each, at the end of the search, must be bright: only there a black line shows where it ends
         foot = near[y, x]
@@ -251,6 +281,11 @@ def shadow(line, shade, cv2):
     return shade['share'] * z[n // 2:-(n // 2), n // 2:-(n // 2)]
 
 
+def cast(m, line, shade, cv2):
+    """The shadow of the letters m: of what they are with their line, or (cast_of) of the letters alone"""
+    return shadow(stamped(m, [shade['of']] * WAYS, cv2) if 'of' in shade else line, shade, cv2)
+
+
 def turns(F, V, pages, k, cv2, most=40):
     """Pairs of frames beside each other, one with a page and one without any or with another, over a picture that stands still -> [(frame, its page, the other
     frame, its page or None)]"""
@@ -276,28 +311,29 @@ def turns(F, V, pages, k, cv2, most=40):
 
 
 def both(F, V, turn, wide, k, cv2):
-    """One pair of turns(): the picture with the page over the one beside -> (its share of brightness left, where that tells, the lines of the page and of the other)"""
+    """One pair of turns(): the picture with the page over the one beside -> (the one, the other, where they tell, the lines of the page and of the other, their letters)"""
     n, p, g, q = turn
     r = int((REACH + 12) * k)
     boxes = [o.at for o in (p, q) if o]
     H, W = F[n][0].shape
     a, b, c, d = max(0, min(o[0] for o in boxes) - r), min(W, max(o[1] for o in boxes) + r), max(0, min(o[2] for o in boxes) - r), min(H, max(o[3] for o in boxes) + r)
-    lines = []
+    lines, own = [], []
     for o in (p, q):
         m = np.zeros((d - c, b - a), np.uint8)
         if o:
             m[o.at[2] - c:o.at[3] - c, o.at[0] - a:o.at[1] - a] = o.ink
+        own.append(m)
         lines.append(stamped(m, wide, cv2))
     now, then = (F[f][0][c:d, a:b].astype(np.float32) - V['lo'] for f in (n, g))
     n = 2 * int(round(2 * k)) + 1
     see = (cv2.dilate(np.maximum(*lines), np.ones((n, n), np.uint8)) == 0) & (np.minimum(now, then) > 25)
-    return now, then, see, lines
+    return now, then, see, lines, own
 
 
 def shade_of(F, V, pairs, wide, k, cv2):
     """The soft shadow of the captions: {share, blur, down, right, reach}, None = none, False = it cannot be told"""
     got = [both(F, V, t, wide, k, cv2) for t in pairs[::len(pairs) // 12 + 1]]
-    got = [(now, then, see, lines) for now, then, see, lines in got if see.sum() > 2000]
+    got = [(now, then, see, lines) for now, then, see, lines, _ in got if see.sum() > 2000]
     if not got:
         return False
     ring = lambda line, r0, r1: (lambda d: (d > r0 * k) & (d <= r1 * k))(cv2.distanceTransform(1 - line, cv2.DIST_L2, 5))
@@ -330,14 +366,87 @@ def shade_of(F, V, pairs, wide, k, cv2):
     return {'share': share, 'blur': s * k, 'down': dy * k, 'right': dx * k, 'reach': min(REACH * k, 2.5 * s * k + max(abs(dy), abs(dx)) * k)}
 
 
+def cast_of(F, V, pairs, k, cv2):
+    """The shadow of letters that have no line, as shade_of() tells it. It may be hard and stand beside them as well as soft and all round: it is looked for on the
+    pixels themselves, half of them right beside the letters, and what it hides wholly tells too"""
+    data, pick = [], np.random.default_rng(1)
+    for t in pairs[::len(pairs) // 12 + 1]:
+        now, then, _, lines, _ = both(F, V, t, [k] * WAYS, k, cv2)
+        far = cv2.distanceTransform(1 - np.maximum(*lines), cv2.DIST_L2, 5)
+        see = (far > 1.5 * k) & (np.maximum(now, then) > 40)
+        at = [pick.permutation(np.flatnonzero(see & z))[:TRIED // 2] for z in (far <= 12 * k, (far > 12 * k) & (far <= 60 * k))]
+        if len(at[0]) > 500:
+            at = np.concatenate(at)
+            data.append((now.ravel()[at], then.ravel()[at], at, lines))
+    if not data:
+        return False
+    now, then = (np.concatenate([d[i] for d in data]) for i in (0, 1))
+    shares = np.arange(0.0, 1.01, 0.05)
+
+    @functools.lru_cache(None)
+    def left(s, dy, dx):
+        A = [np.concatenate([shadow(d[3][i], {'share': 1, 'blur': s * k, 'down': dy * k, 'right': dx * k}, cv2).ravel()[d[2]] if d[3][i].any() else np.zeros(len(d[2]), np.float32) for d in data])
+             for i in (0, 1)]
+        e = [float(np.minimum(np.abs(now * (1 - v * A[1]) - then * (1 - v * A[0])), 30).mean()) for v in shares]
+        return min(e), float(shares[int(np.argmin(e))])
+    best = min((left(s, d, d), s, d, d) for s in (1.5, 3, 6, 12, 20, 32) for d in (0, 4))
+    for step in (4, 2, 1, 0.5):
+        while True:
+            _, s, dy, dx = best
+            new = min((left(max(1, s + a), dy + b, dx + c), max(1, s + a), dy + b, dx + c) for a, b, c in ((step, 0, 0), (-step, 0, 0), (0, step, 0), (0, -step, 0), (0, 0, step), (0, 0, -step)))
+            if new[0][0] >= best[0][0] - 1e-3:
+                break
+            best = new
+    (e, share), s, dy, dx = best
+    if not share:
+        return None
+    return {'share': share, 'blur': s * k, 'down': dy * k, 'right': dx * k, 'reach': min(REACH * k, 2.5 * s * k + max(abs(dy), abs(dx)) * k), 'of': k}
+
+
+def hard_of(F, V, pairs, shade, k, cv2):
+    """How far from the letters' edge, in each of WAYS directions, the picture stays darker than that shadow makes it: a second, hard one that stands close beside them
+    goes with the letters, as a line does -> [pixels, ...]"""
+    far = int(FAR * k)
+    left = [[[] for _ in range(far + 1)] for _ in range(WAYS)]
+    for t in pairs[::len(pairs) // 12 + 1]:
+        now, then, _, _, (p, q) = both(F, V, t, [k] * WAYS, k, cv2)
+        if shade:
+            now, then = (z / (1 - np.minimum(0.8, cast(o, o, shade, cv2))) if o.any() else z for z, o in ((now, p), (then, q)))
+        off, way = around(p > 0, cv2)
+        ok = (off > 0.7) & (off <= far) & (then > 40)
+        if q.any():
+            ok &= cv2.distanceTransform(1 - q, cv2.DIST_L2, 5) > 2 * far
+        w, r, v = way[ok], np.minimum(np.ceil(off[ok]).astype(int), far), now[ok] / then[ok]
+        at = w * (far + 1) + r
+        by = np.argsort(at, kind='stable')
+        for i in np.split(by, np.nonzero(np.diff(at[by]))[0] + 1):
+            if len(i):
+                left[w[i[0]]][r[i[0]]].append(v[i])
+    out = []
+    for w in range(WAYS):
+        # (the pixels right at the edge are half the letter's own. A direction few edges look to learns from the ones beside it)
+        end = max(3, int(3 * k))
+        while end < far:
+            v = left[w][end]
+            v = v if sum(map(len, v)) >= 100 else [*v, *left[w - 1][end], *left[(w + 1) % WAYS][end]]
+            if not v or np.median(np.concatenate(v)) >= HARD:
+                break
+            end += 1
+        out.append(float(end - 1) if end > max(3, int(3 * k)) else float(k))
+    return out
+
+
 def off_by(F, V, pairs, wide, shade, k, cv2):
     """On which share of the pixels round the letters the picture without its page is not the one beside: the middle over the pairs. None = no pair tells"""
     out = []
     for t in pairs:
-        now, then, see, (p, q) = both(F, V, t, wide, k, cv2)
+        now, then, see, (p, q), own = both(F, V, t, wide, k, cv2)
         if shade:
-            now, then = now / (1 - np.minimum(0.8, shadow(p, shade, cv2))), then / (1 - np.minimum(0.8, shadow(q, shade, cv2))) if q.any() else then
+            dark = [cast(m, line, shade, cv2) if m.any() else np.zeros_like(now) for m, line in zip(own, (p, q))]
+            now, then = (z / (1 - np.minimum(0.8, d)) for z, d in zip((now, then), dark))
         z = see & (cv2.distanceTransform(1 - p, cv2.DIST_L2, 5) <= 30 * k)
+        if shade and 'ring' in V:           # (what the shadow all but hides is painted, as the letters are)
+            z &= np.maximum(*dark) <= DEEP
         if z.sum() > 1000:
             out.append(float((np.abs(cv2.blur(now, (3, 3)) - cv2.blur(then, (3, 3)))[z] > OFF).mean()))
     return float(np.median(out)) if out else None
@@ -371,7 +480,8 @@ def pages_of(F, V, lines, top, k, cv2, ex):
     sure = [l for on in got for l in on if l[5]]
     if not sure:
         return [], []
-    mid = max(common([(l[0] + l[1]) / 2 for l in sure], 12 * k))[1]
+    # (letters with a line are found whole. Of the others a word may be missed, on white: then the middle is the one of what was read)
+    mid = max(common([(l[0] + l[1]) / 2 for l in sure] if 'ring' not in V else [(l[2] + l[3]) / 2 for l in read], 12 * k))[1]
     central = lambda l: abs((l[0] + l[1]) / 2 - mid) <= MIDDLE * tall
     heads, feet = ([v for n, v in common([l[i] for l in sure if central(l)], ROWS * k) if n >= max(4, 0.01 * len(sure))] for i in (2, 3))
     here = lambda head, foot, room: any(abs(foot - f) <= room for f in feet) or any(abs(head - f) <= room for f in heads)
@@ -429,7 +539,7 @@ def held(F, V, pages, k, cv2):
 
         def stands(n):
             Y = F[n][0][z]
-            return (Y[ink] >= V['hi'] - 2 * WHITE).mean() >= HOLDS and (Y[ring] <= V['lo'] + 2 * BLACK).mean() >= HOLDS
+            return (Y[ink] >= V['hi'] - 2 * WHITE).mean() >= HOLDS and (Y[ring] <= V.get('ring', V['lo'] + BLACK) + BLACK).mean() >= HOLDS
         for n, step in ((p.on[0], -1), (p.on[-1], 1)):
             while 0 <= n + step < len(F) and n + step not in whose and stands(n + step):
                 n += step
@@ -449,22 +559,44 @@ def alike(p, at, ink):
 
 def find(F, V, lines, top, k, cv2, ex):
     """The captions without a plate of a video -> ([Page, ...] ready for lift.Fill, what stays: [(from, to, box)], what is told of them); no pages: `why` says why not"""
+    got = _find(F, V, lines, top, k, cv2, ex)
+    if got[0]:
+        return got
+    soft = _find(F, {**V, 'ring': V['hi'] - SOFT[0], 'white': SOFT[1]}, own(lines), top, k, cv2, ex)
+    return soft if soft[0] else (*got[:2], {**got[2], 'soft': soft[2]})
+
+
+def own(lines):
+    """The lines that are as tall as the captions: the tallest height that comes again and again, and not much less"""
+    tall = [l[5] - l[4] for l in lines if l[1] - l[0] > 0.05]
+    if not tall:
+        return []
+    most = max(v for n, v in common(tall, 0.15 * float(np.median(tall))) if n >= 0.15 * len(tall))
+    return [l for l in lines if l[5] - l[4] >= OWN * most]
+
+
+def _find(F, V, lines, top, k, cv2, ex):
+    soft = 'ring' in V
     pages, odd = pages_of(F, V, lines, top, k, cv2, ex)
     if not pages:
-        return [], [], {'why': 'no white letters with a black line round them'}
-    wide = line_of(F, V, pages, k, cv2)
-    if not wide:
+        return [], [], {'why': 'no white letters with a shadow' if soft else 'no white letters with a black line round them'}
+    wide = None if soft else line_of(F, V, pages, k, cv2)
+    if not wide and not soft:
         return [], [], {'why': 'how wide the letters\' line is cannot be told'}
     pairs = turns(F, V, pages, k, cv2)
-    shade = shade_of(F, V, pairs, wide, k, cv2)
+    shade = cast_of(F, V, pairs, k, cv2) if soft else shade_of(F, V, pairs, wide, k, cv2)
     if shade is False:
         return [], [], {'why': 'whether the letters have a shadow cannot be told'}
+    wide = wide or hard_of(F, V, pairs, shade, k, cv2)
     rest = off_by(F, V, pairs, wide, shade, k, cv2)
-    told = {'line': [round(min(wide) / k, 1), round(max(wide) / k, 1)], 'shade': shade and {q: round(v / (1 if q == 'share' else k), 2) for q, v in shade.items()}, 'pairs': len(pairs),
+    told = {'line': [round(min(wide) / k, 1), round(max(wide) / k, 1)], **({'soft': True} if soft else {}),
+            'shade': shade and {q: round(v / (1 if q == 'share' else k), 2) for q, v in shade.items() if q != 'of'}, 'pairs': len(pairs),
             'rest': rest if rest is None else round(rest, 3)}
-    if rest is None or rest > MOST:
+    if rest is None or rest > MOST or soft and max(wide) > HARDEST * k:         # (as dark as that further off: a plate stands there)
         return [], [], {**told, 'why': 'something else stands round the letters'}
     good = [p for p in pages if not getattr(p, 'odd', False)]
+    if soft and 2 * len(odd) > len(good):       # (the words that are spoken stand in another colour: what is measured beside them is no shadow)
+        return [], [], {**told, 'pages': len(good), 'odd': len(odd), 'why': 'too many of these captions have letters of another look'}
     fps = V['fps']
     stays = odd + [(p.on[0] / fps, (p.on[-1] + 1) / fps, p.at) for p in pages if p not in good]
     H = F[0][0].shape[0]

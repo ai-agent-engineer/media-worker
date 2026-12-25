@@ -113,7 +113,7 @@ come from the same page.
 | `engine/sweep.py` | a batch item too: words of the source that still show in the finished video, every frame read (below) |
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
 | `engine/lift.py` | a batch item too: captions on a see-through plate taken off a video, the plate by its own sum, the letters from the frames beside (below) |
-| `engine/bare.py` | part of the lift: captions with no plate at all, white letters with a black line round them, found by that line on every frame (below) |
+| `engine/bare.py` | part of the lift: captions with no plate at all, white letters with a black line round them or only a shadow, found by that on every frame (below) |
 | `engine/fineprint.py`, `engine/heal.py` | part of the lift: the fine print (the legal line) goes off the whole video in the same pass, letter by letter (below) |
 | `engine/scroll.py` | part of the lift: how far the screen of an app has been scrolled on each frame, so that what a caption hides is taken from where the page has moved on (below) |
 | `engine/title.py` | part of the lift too: titles on a calm ground go off in the same pass, stroke by stroke, so that nothing beside them changes (below) |
@@ -462,8 +462,13 @@ words and left the plate, or painted other hands. Such a plate hides nothing: in
 - **Captions without a plate** (`engine/bare.py`, 2026-12-25): when no see-through plate is found, white letters with a black line round them are looked for on the rows that
   were read. Such a ring is on nothing else in a picture, so each frame tells by itself, to the pixel, which letters stand on it. The width of the line is measured, and a soft
   shadow beyond it is taken off by its sum. `lift.bare: {line, shade, pairs, rest, pages, stay, odd}` tells what was found; `plates` is then empty. A coloured box behind the
-  spoken word, a shadow without a line or letters in a colour: `{ok: false}` with `bare.why`. Where nobody has seen the picture under such a caption (a quick move, a short
+  spoken word or letters in a colour: `{ok: false}` with `bare.why`. Where nobody has seen the picture under such a caption (a quick move, a short
   shot) it stays whole on its frames and is no row of `done`; `lift.unknown` says how many did.
+- **White letters with only a shadow** (the same file, 2026-12-25; one original in nine): looked for where the first search gives nothing that can be taken off. There a white
+  piece counts as a letter when the ring round it is darker than white, on the rows and in the height of what was read; fine print in the same white is left out by its height.
+  The shadow, soft all round or hard on one side, is fitted on frames with and without a caption (`cast_of`); a second hard one close to the letters is measured by direction
+  and goes with them, as a line does (`hard_of`). `bare.soft: true` says so, `line` = how far that reaches. When neither search helps, `bare.soft` holds what the second found.
+  Two things it refuses with a `why`: a shadow that reaches past `HARDEST` (it is a plate) and pages of which most have letters of another look (one word in a colour).
 - **Where the pixels come from:** the frames beside the caption, followed as the picture moves, and once more as if it stood still (a card of an app that pops up over a grid
   carries the way along with it). A frame that shows the very same picture is taken as it is, small words of an app included; of the others the one that fits everywhere round
   the letters goes before one that fits only here. When those show too little, frames up to 8 s away. How well a frame must agree goes by the contrast there. At last each filled pixel takes
