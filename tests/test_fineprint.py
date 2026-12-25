@@ -2,7 +2,7 @@
 
 The way it works was checked by eye on the lines of 25 real 9:16 videos (2026-12-25): shoes, floors, hands and app screens came back under them. These
 tests pin what that rests on: which light pixels are taken for the line, on which frames it stands, and that nothing else changes."""
-import os, subprocess, sys, tempfile, time, unittest
+import importlib.util, os, subprocess, sys, tempfile, time, unittest
 
 import cv2
 import numpy as np
@@ -10,7 +10,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import test_lift as T  # noqa: E402  (its drawn picture; it sets the paths of engine and worker)
-import fineprint, heal, lift, media_job  # noqa: E402
+import fineprint, heal, lift, media_job, sweep  # noqa: E402
 
 W, H, N, WORDS = T.W, T.H, T.N, 'Actor portrayal, not a real customer'
 PAGES = [(4, 36, 'every morning', T.SHARE), (36, 70, 'and now', T.SHARE), (98, 126, 'and now', T.SHARE)]
@@ -78,9 +78,22 @@ def two(n):
     return T.printed(f) if n < GONE else f
 
 
-class Print(unittest.TestCase):
+class Read(unittest.TestCase):
+    """A test of the whole way: the words are read by the real reader, installed for it as in a job, only where SWEEP_READER is set"""
     @classmethod
     def setUpClass(cls):
+        if not importlib.util.find_spec('rapidocr'):
+            if cls is Read or not os.environ.get('SWEEP_READER'):
+                raise unittest.SkipTest('the real reader is installed only where SWEEP_READER is set')
+            Read.kept = tempfile.TemporaryDirectory()
+            unittest.addModuleCleanup(Read.kept.cleanup)
+            sys.path.append(sweep._packages(Read.kept.name))
+
+
+class Print(Read):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
         cls.t = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.t.cleanup)
         cls.src, cls.out = (os.path.join(cls.t.name, k) for k in ('s.mp4', 'o.mp4'))
@@ -138,10 +151,11 @@ class Print(unittest.TestCase):
         self.assertEqual(got['rest'], [[2.0, 2.533]])
 
 
-class TwoLines(unittest.TestCase):
+class TwoLines(Read):
     """768 and 43 of the real ones: the first picture has a line of its own, and the asked times and rows are a guess"""
     @classmethod
     def setUpClass(cls):
+        super().setUpClass()
         cls.t = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.t.cleanup)
         cls.src, cls.out = (os.path.join(cls.t.name, k) for k in ('s.mp4', 'o.mp4'))
