@@ -12,7 +12,9 @@ in the order of the asks. A title is taken off whole or not at all.
 How: the reader (lines.py) says where the words stand and when. In every frame of that time the ground is laid from what stands round the words, everything that is off
 it by more than a few grey levels is a letter, its outline, its shadow or its plate, and with what is now seen between the letters the ground is laid again, finer. What is
 off the ground but stands mostly outside the words is another thing: it stays, and the ground is not taken from it, nor from other words nearby. Last the letters are painted
-with the ground. A title that fades in or out goes there too, but only while what stands in its place is still shaped like it.
+with the ground. A title that fades in or out goes there too, from the first frame on which what stands in its place is shaped like it
+to the last one, and on every frame between them: a flash of light hides it for a frame or two. A title that stands still goes from the same pixels on every frame:
+one of its words that a flower or a coat comes to touch is that thing's by its colours, and stayed on the picture (one title in seven, for the last few frames).
 A ground that is not calm (a face, leaves, a pattern, the edge of a coat) cannot be guessed so: such a title is left alone, and one that can still be read afterwards too."""
 import difflib, math, re, unicodedata
 
@@ -34,6 +36,11 @@ AWAY = 130              # thousandths the asked rows may be off
 EARLY, CUT, PAST = 0.5, 0.1, 0.25    # seconds before and after the reader saw it in which it may fade; how far outside its shot: the caller's cuts are that exact, and a whip
 #                         carries a title a few frames further (7 at most in 55), unless it goes on standing there: then it is the next shot's
 LIKE = 0.6              # and how alike what stands there then is to the title (1 = the same shape)
+CRISP = 5               # pixels at 1080: how fine its edges are compared. In a flash the letters are 0.2 like by their light and 0.98 by their edges; another picture is 0.06 at most
+GONE, FAR = 0.3, 14     # the reader is told of a line up to a frame past the cut: what is not even so much like it there, on a picture this many grey levels from its own, is the next shot
+CRUMBS = 0.25           # of what stands there then, on the pixels of the letters: 0.4 in three titles that fade, 0.11 for a logo on the next shot
+STILL = 0.6             # it stands still between two looks at it when their letters share this much of their pixels
+LOST = 0.3              # seconds it may be lost to sight before the reader found it, or after: in a flash of light its letters are as light as the ground, and it still stands there
 SEEN, NEXT = 0.12, 0.17 # seconds inside its shot a line must be seen to count; and how long before and after it was read its place is still its place (the reader looks six times a second)
 ASKS = 40
 
@@ -50,6 +57,14 @@ def says(line, text):
     if a in b:
         return True
     return len(a) >= 4 and any(difflib.SequenceMatcher(None, a, b[i:i + len(a)], autojunk=False).ratio() >= 1 - WRONG for i in range(max(1, len(b) - len(a) + 1)))
+
+
+def again(line, lines, text):
+    """Are the line's words said by another line of the title at the same time, in another place, and once only in the text? Then they are a price tag's or a sticker's"""
+    a = glue(line[10])
+    return glue(text).count(a) < 2 and any(
+        len(glue(l[10])) > len(a) and a in glue(l[10]) and min(l[1], line[1]) - max(l[0], line[0]) > SEEN
+        and (min(l[3], line[3]) <= max(l[2], line[2]) or min(l[5], line[5]) <= max(l[4], line[4])) for l in lines)
 
 
 def ground(z, free, rounds=6):
@@ -70,6 +85,11 @@ def _grown(m, r):
     return cv2.dilate(m.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)) > 0 if r >= 1 else m
 
 
+def _same(a, b, where):
+    a, b = a[where], b[where]
+    return float((a * b).sum() / max(1e-3, math.sqrt(float((a * a).sum()) * float((b * b).sum()))))
+
+
 def _to(m, shape):
     return cv2.resize(m.astype(np.uint8), shape[::-1], interpolation=cv2.INTER_NEAREST) > 0
 
@@ -78,7 +98,7 @@ class Title:
     """The words of one ask. boxes = [(from, to, x0, x1, y0, y1)] of its lines, in frames and pixels, beside = other words' boxes; first, last = the frames it may stand on"""
 
     def __init__(self, boxes, beside, first, last, V):
-        self.k, self.first, self.last, self.boxes, self.others, self.known, self.shape = V['w'] / 1080, first, last, boxes, beside, {}, {}
+        self.k, self.first, self.last, self.boxes, self.others, self.known, self.looks, self.held = V['w'] / 1080, first, last, boxes, beside, {}, [], {}
         self.sure, self.near = (min(b[0] for b in boxes), max(b[1] for b in boxes) - 1), int(math.ceil(NEXT * V['fps']))
         side, (w, h) = SIDE * self.k, (V['w'], V['h'])
         even = lambda v, m: max(0, min(m, int(v) // 2 * 2))
@@ -92,16 +112,17 @@ class Title:
         n = max(self.sure[0], min(self.sure[1], n))
         at = tuple(tuple(i for i, b in enumerate(v) if b[0] - near <= n < b[1] + near) for v, near in ((self.boxes, self.near), (self.boxes, 0), (self.others, self.near)))
         if at not in self.known:
-            def mask(boxes, which, room):
-                m = np.zeros(self.size, bool)
-                for _, _, a, b, c, d in (boxes[i] for i in which):
-                    r = room * (d - c)
-                    y0, y1, x0, x1 = (max(0, int(round(v / 2))) for v in (c - r - self.y0, d + r - self.y0, a - r - self.x0, b + r - self.x0))
-                    m[y0:y1, x0:x1] = True
-                return m
-            words = mask(self.boxes, at[0], ROOM)
-            self.known[at] = words, mask(self.boxes, at[1], 0), mask(self.others, at[2], ROOM) & ~words
+            words = self.mask([self.boxes[i] for i in at[0]], ROOM)
+            self.known[at] = words, self.mask([self.boxes[i] for i in at[1]]), self.mask([self.others[i] for i in at[2]], ROOM) & ~words
         return self.known[at]
+
+    def mask(self, boxes, room=0):
+        m = np.zeros(self.size, bool)
+        for _, _, a, b, c, d in boxes:
+            r = room * (d - c)
+            y0, y1, x0, x1 = (max(0, int(round(v / 2))) for v in (c - r - self.y0, d + r - self.y0, a - r - self.x0, b + r - self.x0))
+            m[y0:y1, x0:x1] = True
+        return m
 
     def cut(self, P):
         """Its part of a frame's planes, to write into"""
@@ -146,27 +167,115 @@ class Title:
         out, near = ~words & ~other, ~paint & ~other
         return (rough(out, out & _grown(words, BESIDE * self.k / 2), SLOW, 60), rough(near, near & _grown(paint, CLOSE * self.k / 2), FINE, 80), float(paint.sum() / max(1, words.sum())))
 
-    def like(self, light, n):
-        """How much the light over the words' place on frame n, before or after its sure ones, is shaped like the title's"""
-        words, first = self.place(n)[0], n < self.sure[0]
-        if first not in self.shape:
-            return 0.0
-        a, b = light[words], self.shape[first][words]
-        return float((a * b).sum() / max(1e-3, math.sqrt(float((a * a).sum()) * float((b * b).sum()))))
+    def look(self, S, n, paint, light):
+        """Remember how it looks on frame n"""
+        if paint.any():
+            self.looks.append((n, paint, light, self.crisp(S), self.flat(S)))
+
+    def flat(self, S):
+        return [cv2.blur(s, (9, 9)) for s in S]
+
+    def crisp(self, S):
+        return S[0] - cv2.GaussianBlur(S[0], (0, 0), CRISP * self.k / 2)
+
+    def like(self, S, n):
+        """How much what stands in the words' place on frame n, before or after its sure ones, is like the title: by its light, or by its edges when a flash has taken the light"""
+        return max(self.light(self.letters(S, n)[2], n), self.edges(S, n)) if self.looks else 0.0
+
+    def light(self, light, n):
+        return _same(light, self.looks[0 if 2 * n < sum(self.sure) else -1][2], self.place(n)[0])
+
+    def edges(self, S, n):
+        look = min(self.looks, key=lambda v: abs(v[0] - n))
+        return _same(self.crisp(S), look[3], _grown(look[1], CRISP * self.k / 2))
+
+    def far(self, S, n):
+        """How far the picture on frame n is from the one the title was looked at on, in grey levels: what seven tenths of it are off by at least"""
+        flat = self.looks[0 if 2 * n < sum(self.sure) else -1][4]
+        return float(np.percentile(np.max([np.abs(a - b) * c for a, b, c in zip(self.flat(S), flat, (1, 1.5, 1.5))], 0), 30))
+
+    def over(self, S, n):
+        """Is frame n the next shot's already? Not when the ground is as calm as before and crumbs of letters stand about where they stood: the title fades into white there"""
+        paint, other, light = self.letters(S, n)
+        if max(self.light(light, n), self.edges(S, n)) >= GONE or self.far(S, n) < FAR:
+            return False
+        ink = self.ink(n)
+        return not (ink and self.quiet(self.calm(S, n, paint, other)) and (paint & _grown(ink[0], 2)).sum() >= CRUMBS * paint.sum())
+
+    def quiet(self, calm):
+        return calm[0] <= ROUND and calm[1] <= BETWEEN
+
+    def ink(self, n):
+        """The pixels its letters stand on at frame n as far as the looks at it tell -> (them, whether it stands still there), or None: it moves"""
+        i = sum(v[0] <= n for v in self.looks)
+        if i not in self.held:
+            sure = 0 < i < len(self.looks)
+            near = self.looks[i - 1:i + 1] if sure else self.looks[:2] if not i else self.looks[-2:]
+            share = lambda a, b: (a & b).sum() / max(1, (a | b).sum())
+            if len(near) == 2 and share(near[0][1], near[1][1]) >= STILL:       # what only one look took for a letter may have been a leaf that blew by
+                alike = [v[1] for v in self.looks if min(share(v[1], w[1]) for w in near) >= STILL]
+                self.held[i] = (np.sum(alike, 0) >= 2) & _grown(self.mask(self.boxes), GROW * self.k), True
+            else:
+                self.held[i] = None if sure or not near else (near[0 if not i else -1][1], False)
+        return self.held[i]
+
+    def stands(self, edge, fps):
+        """first and last = the outermost frames before and after the sure ones on which what stands there is shaped like it; or fewer than the sure ones, when the picture
+        has changed by then. edge = {frame: its part of it at half the size}"""
+        at = lambda n: [z.astype(np.float32) for z in edge[n]]
+        for way, end in (-1, 0), (1, 1):
+            last = self.last if end else self.first
+            seen = n = self.sure[end]
+            while n != last and (n - seen) * way <= LOST * fps:
+                n += way
+                if n in edge and self.like(at(n), n) >= LIKE:
+                    seen = n
+            while seen in edge and abs(seen - self.sure[end]) < self.near and self.looks and self.over(at(seen), seen):
+                seen -= way
+            if seen == last and (last - self.cuts[end]) * way > 0:       # it goes on standing there: the next shot's
+                seen = self.cuts[end]
+            self.first, self.last = (self.first, seen) if end else (seen, self.last)
 
     def off(self, n, P, V=None):
         """The title off frame n, in its planes P"""
         if self.first <= n <= self.last:
             self.clean(self.cut(P), n)
 
+    def apart(self, paint, ink):
+        """A title that stands still: its letters where they always are. What has run together with them on this frame is a thing under them, and it stays, unless it is a part
+        of the title: a plate, which every look at it found, or a word that came later, where the reader read one and a look found it too"""
+        near = _grown(ink, GROW * self.k)
+        rest = cv2.morphologyEx((paint & ~near).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        count, isle = cv2.connectedComponents(rest)
+        size = np.maximum(1, np.bincount(isle.ravel(), minlength=count))
+        share = lambda m: np.bincount(isle[m], minlength=count) / size
+        seen, late = np.mean([v[1] for v in self.looks], 0), [b for b in self.boxes if b[0] > self.looks[-1][0]]
+        part = (share(seen >= 0.8) > 0.5) | (share(seen > 0) > 0.5) & (share(self.mask(self.boxes)) > 0.5) | (share(self.mask(late)) > 0.5)
+        thing = (share(_grown(near, 2)) > 0) & ~part
+        thing[0] = False
+        return ink | (paint & (near | ~_grown(thing[isle], 2)))
+
     def clean(self, Z, n):
-        paint, other, light = self.letters(self.half(Z), n)
-        if not paint.any() or not self.sure[0] <= n <= self.sure[1] and self.like(light, n) < LIKE:
+        S = self.half(Z)
+        paint, other, light = self.letters(S, n)
+        ink, still = self.ink(n) or (None, False)
+        if still and self.edges(S, n) >= LIKE:
+            paint = self.apart(paint, ink)
+        elif still and self.light(light, n) >= LIKE:                          # there, but blurred: a zoom begins
+            paint = paint | ink
+        elif ink is not None and not self.sure[0] <= n <= self.sure[1]:       # faint there, it may show in part only: its whole place goes
+            paint = paint | ink & ~other
+        if not paint.any():
             return
+        over = paint & other        # the letters on another thing: that thing goes on under them, not the ground
         for z in Z:
-            m, o = (_to(v, z.shape) for v in (paint, other)) if z is Z[0] else (paint, other)
+            m, o, v = (_to(q, z.shape) if z is Z[0] else q for q in (paint, other & ~paint, over))
+            s = z.astype(np.float32)
             a = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 1.0) * ~o
-            z[:] = np.clip(z * (1 - a) + ground(z.astype(np.float32), ~(m | o)) * a + 0.5, 0, 255).astype(np.uint8)
+            g = ground(s, ~(m | o))
+            if over.any():
+                g = np.where(_grown(v, 2), ground(s, ~m), g)
+            z[:] = np.clip(s * (1 - a) + g * a + 0.5, 0, 255).astype(np.uint8)
 
 
 def bands(asks, lead=EARLY):
@@ -185,7 +294,8 @@ def bands(asks, lead=EARLY):
 
 
 def learn(asks, lines, V, count, some, read=None):
-    """asks + the reader's lines -> (the titles that can go, what became of each ask). some(numbers) -> {number: a frame's planes}; read(light) -> the words the reader finds in a picture"""
+    """asks + the reader's lines -> (the titles that can go, what became of each ask). some(numbers, see) -> {number: a frame's planes}, and see(number, planes) of every
+    frame up to the last of them; read(light) -> the words the reader finds in a picture"""
     X, Y, fps, told, T = V['w'] / 1000, V['h'] / 1000, V['fps'], [], []
     frame = lambda t: max(0, min(count, int(round(t * fps))))
     box = lambda l, s, e: (frame(max(s, l[0])), frame(min(e, l[1])), l[2] * X, l[3] * X, l[4] * Y, l[5] * Y)
@@ -193,6 +303,7 @@ def learn(asks, lines, V, count, some, read=None):
         s, e = q['shot']
         here = [l for l in lines if min(l[1], e) - max(l[0], s) > SEEN]       # (a line of the shot before is told a moment past the cut)
         mine = [l for l in here if says(l[10], q['text']) and q['rows'][0] - AWAY <= (l[4] + l[5]) / 2 <= q['rows'][1] + AWAY]
+        mine = [l for l in mine if not again(l, mine, q['text'])]
         told.append({'ok': False, 'text': q['text'][:60]})
         if not mine:
             told[-1]['why'] = 'nobody read it'
@@ -203,23 +314,25 @@ def learn(asks, lines, V, count, some, read=None):
         t.at = sorted({min(count - 1, frame(a + (b - a) * r)) for r in np.linspace(0.1, 0.9, LOOKS)})
         told[-1].update(rows=[min(l[4] for l in mine), max(l[5] for l in mine)], cols=[min(l[2] for l in mine), max(l[3] for l in mine)])
         T.append((t, told[-1], q))
-    F = some(sorted({n for t, _, _ in T for n in (*t.at, t.first, t.last)})) if T else {}
+    edge = {}
+
+    def see(n, P):              # the frames on which it may come and go: only its own part of them, there are many
+        for i, (t, _, _) in enumerate(T):
+            if t.first <= n < t.sure[0] + t.near or t.sure[1] - t.near < n <= t.last:
+                edge.setdefault(i, {})[n] = [np.rint(z).astype(np.uint8) for z in t.half(t.cut(P))]
+    F = some(sorted({n for t, _, _ in T for n in (*t.at, t.last)}), see) if T else {}
     good = []
-    for t, tell, q in T:
+    for i, (t, tell, q) in enumerate(T):
         looks, left = [], 0
         for n in t.at:
             S = t.half(t.cut(F[n]))
             paint, other, light = t.letters(S, n)
             looks.append(t.calm(S, n, paint, other))
-            for first in (True, False):
-                if n == (t.at[0] if first else t.at[-1]):
-                    t.shape[first] = light
-        for n, end in (t.first, t.cuts[0]), (t.last, t.cuts[1]):
-            if abs(n - sum(t.sure) / 2) > abs(end - sum(t.sure) / 2) and t.like(t.letters(t.half(t.cut(F[n])), n)[2], n) >= LIKE:
-                t.first, t.last = (end, t.last) if n == t.first else (t.first, end)
+            t.look(S, n, paint, light)
+        t.stands(edge.get(i, {}), fps)
         tell['shown'] = [round(t.first / fps, 3), round((t.last + 1) / fps, 3)]
         tell['calm'] = [round(float(v), 2) for v in np.median(looks, 0)]
-        if any(v > most for v, most in zip(tell['calm'], (ROUND, BETWEEN))):
+        if not t.quiet(tell['calm']):
             tell['why'] = 'no calm ground'
             continue
         if read:

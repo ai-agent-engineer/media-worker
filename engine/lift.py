@@ -1197,13 +1197,15 @@ def _titles(path, fmt, V, asks, F, top, until):
         find, say = reading.reader()
         read = reading.lines(path, title.bands(asks), find, say)
 
-        def some(ns):
+        def some(ns, see):
             got, last = {}, max(ns)
             for n, b in enumerate(frames(path, fmt, V)):
+                P = planes(b, V['w'], V['h'])
+                for p, z, k in zip(P, F[n] if n < len(F) else (), (1, 2, 2)):
+                    p[top // k:top // k + z.shape[0]] = z
+                see(n, P)
                 if n in ns:
-                    P = got[n] = planes(b, V['w'], V['h'])
-                    for p, z, k in zip(P, F[n] if n < len(F) else (), (1, 2, 2)):
-                        p[top // k:top // k + z.shape[0]] = z
+                    got[n] = P
                 if n == last:
                     break
             return {n: got[n] if n in got else got[max(got)] for n in ns}

@@ -57,7 +57,13 @@ def line(a, b, bx, text):
 
 def learn(draw, lines, text=WORDS, shot=(0, 3), read=None, count=90, rows=(170, 215)):
     ask = {'rows': list(rows), 'times': [list(shot)], 'shot': list(shot), 'text': text}
-    return title.learn([ask], lines, V, count, lambda ns: {n: planes(draw(n)) for n in ns}, read)
+
+    def some(ns, see):
+        got = {n: planes(draw(n)) for n in range(max(ns) + 1)}
+        for n, P in got.items():
+            see(n, P)
+        return {n: got[n] for n in ns}
+    return title.learn([ask], lines, V, count, some, read)
 
 
 def off(f, want, bx, room=40):
@@ -132,6 +138,17 @@ class Judged(unittest.TestCase):
             self.assertEqual(title.says(l, WORDS), yes, l)
         self.assertTrue(title.says('$5', '$5'))
 
+    def test_a_price_tag_that_says_the_same_price_is_not_the_title(self):
+        text, tag = 'ALL OF THIS WAS $49', (150, 520)
+        draw = lambda n: words(words(BLUR, text), '$49', tag)
+        lines = [line(0, 3, box(text), text), line(0, 3, box('$49', tag), '$49')]
+        (t,), told = learn(draw, lines, text)
+        self.assertTrue(told[0]['ok'], told)
+        P = planes(draw(30))
+        t.off(30, P)
+        for bx, want in (box(text), BLUR), (box('$49', tag), draw(30)):
+            self.assertLess(np.percentile(off(P, want, bx, 8), 99), 8)
+
     def test_it_fades_only_while_what_stands_there_is_shaped_like_it(self):
         share = lambda n: min(1, n / 9) if n < 80 else 0
         draw = lambda n: words(BLUR, s=share(n)) if n < 80 else words(BLUR, 'OTHER', (240, 400))
@@ -144,11 +161,27 @@ class Judged(unittest.TestCase):
             P = planes(draw(n))
             t.off(n, P)
             np.testing.assert_array_equal(P[0], planes(draw(n))[0], 'other words that come after it stay')
-        self.assertEqual(told[0]['shown'], [0.0, 3.0])
+        self.assertEqual((told[0]['shown'][0] < 0.17, told[0]['shown'][1]), (True, 2.667), told)
+
+    def test_a_flash_of_light_hides_it_for_a_frame_or_two_and_it_still_goes(self):
+        """A light leak over the cut: the reader finds the title half a second later, and on two frames before that its letters are hardly lighter than the ground"""
+        glow = lambda n: {3: 0.93, 4: 1.0, 5: 0.93, 6: 0.6, 7: 0.4, 8: 0.2}.get(n, 0)
+        lit = lambda im, n: cv2.addWeighted(im, 1 - glow(n), np.full_like(im, (190, 170, 235)), glow(n), 0)
+        other = BLUR[::-1, ::-1]
+        draw = lambda n: lit(words(BLUR), n) if n >= 2 else other
+        (t,), told = learn(draw, [line(0.4, 3, box(), WORDS)])
+        self.assertEqual(told[0]['shown'], [0.067, 3.0])
+        for n in range(2, 12):
+            P = planes(draw(n))
+            t.off(n, P)
+            self.assertLess(np.percentile(off(P, lit(BLUR, n), box()), 99), 8, n)
+        P = planes(draw(1))
+        t.off(1, P)
+        np.testing.assert_array_equal(P[0], planes(draw(1))[0], 'the shot before keeps its picture')
 
     def test_a_whip_carries_it_past_the_cut_but_the_next_shot_keeps_its_own(self):
         after, lines = BLUR[::-1, ::-1], [line(0, 3.2, box(), WORDS)]
-        for stands, last in (96, 98), (180, 93):         # it stands 6 frames past the cut at 3 s, or for good
+        for stands, last in (96, 96), (180, 93):         # it stands 6 frames past the cut at 3 s, or for good
             draw = lambda n: words(BLUR) if n < stands else after
             (t,), told = learn(draw, lines, count=180)
             self.assertEqual((t.last + 1, told[0]['shown']), (last, [0.0, round(last / 30, 3)]))
@@ -156,6 +189,28 @@ class Judged(unittest.TestCase):
                 P = planes(draw(n))
                 t.off(n, P)
                 self.assertLess(np.percentile(off(P, BLUR if n < min(stands, last) else draw(n), box()), 99), 8, (stands, n))
+
+    def test_the_next_shot_keeps_its_picture_when_the_cut_is_told_a_frame_late(self):
+        after = BLUR[::-1, ::-1] // 2 + 110
+        (t,), told = learn(lambda n: words(BLUR) if n < 88 else after, [line(0, 3, box(), WORDS)])
+        self.assertEqual((told[0]['ok'], t.last), (True, 87))
+        P = planes(after)
+        t.off(88, P)
+        np.testing.assert_array_equal(P[0], planes(after)[0])
+
+    def test_a_letter_that_a_thing_comes_to_touch_goes_and_the_thing_stays(self):
+        """A flower drifts in and touches the last letter: by its colours the letter is a part of a small one, and a big one a part of the letters"""
+        paper, look = cv2.addWeighted(BLUR, 0.1, np.full_like(BLUR, 230), 0.9, 0), lambda f: words(f, ink=(30, 30, 30), rim=None)
+        x, y = box()[1], (box()[2] + box()[3]) // 2
+        for beside, size in (26, (28, 14)), (48, (50, 50)):
+            flower = cv2.ellipse(paper.copy(), (x + beside, y), size, 0, 0, 360, (40, 60, 210), -1, cv2.LINE_AA)
+            ground = lambda n: flower if n >= 80 else paper
+            (t,), told = learn(lambda n: look(ground(n)), [line(0, 3, box(), WORDS)])
+            self.assertTrue(told[0]['ok'], told)
+            for n in 30, 80, 89:
+                P = planes(look(ground(n)))
+                t.off(n, P)
+                self.assertLess(np.percentile(off(P, ground(n), box()), 98), 12, (size, n))
 
     def test_a_line_of_the_shot_before_does_not_count(self):
         gone, told = learn(lambda n: words(BLUR), [line(0, 3.08, box(), WORDS)], shot=(3, 6), count=180)
