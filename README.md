@@ -488,6 +488,9 @@ the letters says what is under them.
 - **How:** the head of the file. In every frame the ground is laid from what stands round the words, from coarse to fine; what is off it is a letter, its outline, its
   shadow or its plate and is painted with the ground. What stands mostly outside the words, or only reaches in, is another thing and keeps its bytes. A
   fade is followed only while what stands there is shaped like the title.
+- **A title that stands still** (five looks at it agree) goes from the same pixels on every frame, so a letter that a coat or a flower comes to touch goes too, and the coat stays
+  whole. In a flash of light it is known by its edges, not by its light. A cut told a frame late does not count: the next shot keeps its picture. A price tag that says
+  the title's own price is not the title.
 - **Measured on 101 titles of 73 of the caller's sources (2026-12-25), looked at by eye:** 55 stand on a calm ground and went clean, 46 are left alone: people,
   streets, leaves, patterns.
 - **What stays visible:** a soft spot for a few frames where a sharp thing whips past behind the words.
