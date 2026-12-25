@@ -10,19 +10,20 @@ It is the body the caller sends to Creatomate, so Creatomate stays the way back 
 mark in a text, a font, a letter the font lacks) is refused before anything is downloaded. Only a machine with the drawing packages and the fonts takes the job
 (farm/Dockerfile); anywhere else it is refused as well.
 
-What the words of a body mean, read off 27 finished videos Creatomate had made (43,633 frames compared, mean SSIM 0.985-0.992 a video):
+What the words of a body mean, read off 114 finished videos Creatomate had made (27 compared on all 43,633 frames, mean SSIM 0.986-0.992 a video, 86 on every fifth):
 time     Frame k is the picture at T = k / rate, rounded to a millisecond. An element is on it while 0 <= T - time < duration.
-video    shows its source from trim_start on: the first frame at or after the moment, as in stills.py; at another speed than 100 % see wanted(). It fills the frame
+video    shows its source from trim_start on: the first frame at or after the moment, as in stills.py; frame by frame from there see wanted(). It fills the frame
          (fit cover), or a box on even pixels (fit fill). blur is the sigma of a Gaussian; near the frame's edges a blurred clip turns see-through. color_overlay lies
          over it. Its sound is not used.
 mask     mask_mode alpha on the highest track of a composition: what lies below it there is put together first, then shows where the mask is opaque. A mask that has no
          shape at the moment hides everything (Creatomate shows everything then: a whole screen came out blurred for 4 s).
 fade     The opacity goes slowly, fast, slowly: 2 p^2, then 1 - 2 (1 - p)^2. A composition fades as one picture.
-text     Outlines without hinting. Kerning is on, also against a space; the line is centred by its width without that last one. No ligatures. A text that fits its box
-         at font_size_maximum stands so (a word may go over the edge by NEARLY of the width); else its lines are broken anew a little smaller and grow until they fill the box, see layout(). A block is as high as its
-         lines, the first and last letters included; its plate (background_*) goes round that, see plate(), and with its padding it lies inside the box too: the
-         letters of a line on the left begin one padding further in. Outlined words are drawn letter by letter (shadow, outline, letter), the outline with round
-         corners. A shadow is a Gaussian of half its blur, of 0.7 of it under an outline.
+text     Outlines without hinting. Kerning is on, also against a space; the line is centred by its width without that last one. No ligatures. A text whose lines at
+         font_size_maximum fit its box stands so, a word may go over the edge by NEARLY of the width; else its lines are broken anew a little smaller and grow until
+         they fill the box, see layout(). A transcript is shown page by page, see pages(). A block is as high as its lines, the first and last letters included; its
+         plate (background_*) goes round that, see plate(), and with its padding it lies inside the box too: the letters of a line on the left begin one padding
+         further in. Outlined words are drawn letter by letter (shadow, outline, letter), the outline with round corners. A shadow is a Gaussian of half its blur, of
+         0.7 of it under an outline.
 colours  Everything is mixed in YUV 4:2:0 by the matrix of BT.601, so a pixel no layer touches is the source's own. A source that says bt709 is brought to bt601, one
          that says nothing is taken as it is, and the file says nothing, like Creatomate's.
 sound    The body's audio elements, mixed by audiomix.py.
@@ -842,18 +843,18 @@ def at_or_after(ts, t, loose=5e-4):
 
 def wanted(clip, s, T, fps):
     """Which frame of its source a clip shows at the moment T of the film, None past its end. The first one is found by trim_start, strictly: 14.167 is past the frame of
-    14.16667 (four of four clips). The others follow it at the film's pace: `time` and T are both cut to a millisecond, so their difference is taken for the whole number
-    of frames it means. A clip at another speed is a strip of frames of its own: number n of it is the source's first frame at or after n steps of `speed` from the frame
-    that stood at trim_start, and n goes on only when a whole frame of the film has gone by since the clip began."""
+    14.16667 (four clips of four). It goes on when a whole frame of the film has gone by since the clip began, never by a part of one: `time` is cut to a millisecond, or
+    stands between two frames. n whole frames later a clip shows the source's first frame at or after n / fps from there; one at another speed is a strip of frames of its
+    own, counted from the frame that stood at trim_start, n steps of `speed` on."""
     _, t, trim, speed, _ = clip
-    ts, gone = s['ts'], (T - t) * fps
-    first = at_or_after(ts, trim, 1e-4)
-    if first is None or gone <= 0:
-        return first
+    ts, first = s['ts'], at_or_after(s['ts'], trim, 1e-4)
+    if first is None:
+        return None
+    n = max(0, math.floor(round(T * fps) - t * fps + 0.02))
     if speed == 1:
-        return at_or_after(ts, ts[first] + (round(gone) if abs(gone - round(gone)) < 0.05 else gone) / fps)
+        return at_or_after(ts, ts[first] + n / fps)
     stood = first if first == 0 or ts[first] - trim < 1e-3 else first - 1
-    at = ts[stood] + math.floor(round(T * fps) - t * fps + 0.02) / fps * speed
+    at = ts[stood] + n / fps * speed
     i = at_or_after(ts, at)
     if i is None and at < ts[-1] + 0.1:                     # the last frame stands until the next one would come
         i = len(ts) - 1

@@ -1,6 +1,6 @@
 """engine/film.py on drawn videos (no media files, no network): which frame is seen when, what a mask, a fade, a blur, a box and words do to the picture, what is refused.
 
-The engine itself was checked against 27 finished videos of Creatomate (43,633 frames, 2026-12-25); these tests pin the rules that match came from. They need the
+The engine itself was checked against 114 finished videos of Creatomate (2026-12-25, the README says how); these tests pin the rules that match came from. They need the
 drawing packages and the fonts of the farm's image, elsewhere only the refusal of the whole job is tested:
     pip install -r requirements.txt -r farm/requirements.txt && FILM_FONTS=<folder of the fonts in farm/Dockerfile> python -m unittest tests.test_film"""
 import json, os, subprocess, tempfile, unittest
@@ -92,6 +92,12 @@ class Film(unittest.TestCase):
         tc.video(self.src, sound=False)
         for trim, first in ((0.667, 21), (0.666, 20), (2 / 3, 20), (0.7, 21)):
             self.assertEqual([number(f) for f in self.frames(body([clip(1, 0, 1, trim)]), 0, 1, 7)], [first, first + 1, first + 7], trim)
+
+    def test_a_clip_that_begins_just_before_a_frame_begins_there(self):
+        """0.765 s is 0.05 of a frame before frame 23: the clip shows its first frame then, not already the next one (22 clips measured)."""
+        tc.video(self.src, sound=False)
+        for at in (0.765, 0.766, 0.767):
+            self.assertEqual([number(f) for f in self.frames(body([clip(1, at, 1, 2)], 2), 23, 24, 40)], [60, 61, 77], at)
 
     def test_a_slowed_clip_is_a_strip_of_frames_of_its_own(self):
         """Measured on a clip at 70 % that begins at 1.733 s with trim_start 0.65: frame of the film -> frame of the source. Then on short ones at 52 % in a row, which begin

@@ -384,8 +384,10 @@ Creatomate draws one video at a time for a whole account, so a finished one wait
   What the engine does not know (any other key, an animation, a font, a letter) is refused before anything is downloaded, and the caller renders in Creatomate.
 - **Out:** the mp4 and `film: {ok, frames, worst, parts, secs}`. The frames are drawn in parts, one per core, each by a program of its own; the file is read back and
   every frame compared with the one that was drawn. `{ok: false, why}` and the caller renders in Creatomate.
-- **The same picture:** the rules (docstring) were read off 27 finished videos, 27-132 s, and compared with them on all 43,633 frames: mean SSIM 0.985-0.992 a video, what
-  two encoders leave of one picture. `"against": URL` compares any new one with a finished file of the same body: `like: {ok, frames, mean, low, worst}`.
+- **The same picture:** the rules (docstring) were read off 114 finished videos. 27 were compared on all 43,633 frames: mean SSIM 0.986-0.992 a video, what two encoders
+  leave of one picture (in one of them Creatomate showed a blurred screen for 4 s, ours does not). 86 on every fifth frame, 9 x 16 tiles each. Of 4,879 texts 95 % stand
+  within 0.05 px of Creatomate's. `"against": URL` compares any new one with a finished file of the same body: `like: {ok, frames, mean, low, worst}`.
+- **What Creatomate does by chance** is not copied: a change that falls exactly on a frame comes one frame late there in one case of six.
 - **Speed:** a minute of 1080 x 1920 takes about 45 s on 4 cores.
 - **Only on the farm** (`farm/Dockerfile`): it draws with Skia, HarfBuzz and whole font files in one fixed version. A machine without them refuses the job.
 
