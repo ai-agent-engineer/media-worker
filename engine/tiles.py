@@ -5,14 +5,16 @@ shot or a caption changes.
 Why (2026-12-24, the caller's ≤ 60 s versions of finished ads): the same sheet as a Creatomate body is one video element per tile, more
 than 60 of them for three joins, and Creatomate timed out or refused some of them: those cuts went out with their joins unchecked.
 
-    body = {"tiles": 1, "source": URL, "fps": 30, "w": 45, "h": 80, "rows": [[first, last], ...]}          (optional "sound": 1)
+    body = {"tiles": 1, "source": URL, "fps": 30, "w": 45, "h": 80, "rows": [[first, last], ...]}          (optional "sound": 1, "hiss": 1)
 Row r of the picture holds the frames first … last, from left to right, each scaled to cover w x h. Frames are counted as in cut.py (the
 source's first frame at or after n / fps), so what is read here is what a cut shows. A frame past the end is black.
 sound (2026-12-25): the answer also says how loud the source is during every one of these frames, in the band of a voice. A transcript puts the
 first word after a pause up to a second too early and the end of a word a few frames too early or late; the sound itself does not.
-The answer's `tiles`: {ok: true, n: frames of the grid the source has, rows: as asked, sound: a list per row, whole dB (0 = full scale, -99 =
-nothing) or null for a source without sound; only when asked}; {ok: false, why} when the source cannot be read (the item's file is then that
-JSON). The picture is an 8-bit grey PNG, full range (black 0, white 255), as wide as its longest row."""
+hiss (2026-12-25): the same above 4 kHz, where an s, f or t is. The band of a voice hardly lets it through, so a word that ends in one («dress»,
+«out») looks over up to 0.3 s before it is.
+The answer's `tiles`: {ok: true, n: frames of the grid the source has, rows: as asked, sound and hiss: a list per row, whole dB (0 = full scale,
+-99 = nothing) or null for a source without sound; each only when asked}; {ok: false, why} when the source cannot be read (the item's file is
+then that JSON). The picture is an 8-bit grey PNG, full range (black 0, white 255), as wide as its longest row."""
 import json, math, os, subprocess
 
 import numpy as np
@@ -21,7 +23,9 @@ from cut import QUIET, decode, frame_at, https, open_video, times, whole
 from stills import ENV, Refused
 
 MAX_ROWS, MAX_COLS, MAX_PIXELS = 60, 240, 40_000_000
-RATE, VOICE = 16000, 'highpass=f=250,highpass=f=250,lowpass=f=3500,lowpass=f=3500'      # what is left of music and noise there is far below speech
+RATE = 16000
+BANDS = {'sound': 'highpass=f=250,highpass=f=250,lowpass=f=3500,lowpass=f=3500',           # a voice: what is left of music and noise there is far below speech
+         'hiss': 'highpass=f=4000,highpass=f=4000'}                                         # an s, f or t
 
 
 def is_tiles(body):
@@ -31,8 +35,8 @@ def is_tiles(body):
 def plan(body):
     """Check a tiles body; raises Refused."""
     keys = {'tiles', 'source', 'fps', 'w', 'h', 'rows'}
-    if body.get('tiles') != 1 or isinstance(body.get('tiles'), bool) or set(body) - {'sound'} != keys or body.get('sound', 1) != 1 or isinstance(body.get('sound'), bool):
-        raise Refused('tiles v1 with ' + ', '.join(sorted(keys - {'tiles'})) + ' expected, "sound": 1 at will')
+    if set(body) - set(BANDS) != keys or any(body.get(k, 1) != 1 or isinstance(body.get(k), bool) for k in ('tiles', *BANDS)):
+        raise Refused('tiles v1 with ' + ', '.join(sorted(keys - {'tiles'})) + ' expected, "sound": 1 and "hiss": 1 at will')
     fps, w, h = whole(body['fps'], 10, 60, 'fps'), whole(body['w'], 8, 540, 'w'), whole(body['h'], 8, 960, 'h')
     if not isinstance(body['rows'], list) or not 1 <= len(body['rows']) <= MAX_ROWS:
         raise Refused(f'rows: 1-{MAX_ROWS} expected')
@@ -45,12 +49,12 @@ def plan(body):
     cols = max(b - a + 1 for a, b in rows)
     if cols * w * len(rows) * h > MAX_PIXELS:
         raise Refused(f'over {MAX_PIXELS} pixels')
-    return {'source': https(body['source']), 'fps': fps, 'w': w, 'h': h, 'rows': rows, 'cols': cols, 'sound': 'sound' in body}
+    return {'source': https(body['source']), 'fps': fps, 'w': w, 'h': h, 'rows': rows, 'cols': cols, 'bands': [k for k in BANDS if k in body]}
 
 
-def loudness(path, fmt, rows, fps):
-    """How loud the source is during each frame of the rows, in the band of a voice -> a list of whole dB per row; None = it has no sound"""
-    r = subprocess.run([*QUIET, '-f', fmt, '-i', path, '-map', '0:a:0?', '-af', f'aresample={RATE}:async=1:first_pts=0,{VOICE}', '-ac', '1', '-ar', str(RATE), '-f', 'f32le', '-'],
+def loudness(path, fmt, rows, fps, band):
+    """How loud the source is during each frame of the rows, in one band -> a list of whole dB per row; None = it has no sound"""
+    r = subprocess.run([*QUIET, '-f', fmt, '-i', path, '-map', '0:a:0?', '-af', f'aresample={RATE}:async=1:first_pts=0,{BANDS[band]}', '-ac', '1', '-ar', str(RATE), '-f', 'f32le', '-'],
                        capture_output=True, timeout=300, env=ENV)
     x = np.frombuffer(r.stdout[:len(r.stdout) // 4 * 4], np.float32).astype(np.float64)
     if not len(x):
@@ -94,7 +98,7 @@ def render(body, files, base):
     n = int(ts[-1] * p['fps']) + 2                  # how many frames the grid has: down to the last one the file still shows
     while frame_at(ts, n - 1, p['fps']) is None:
         n -= 1
-    heard = {'sound': loudness(path, fmt, p['rows'], p['fps'])} if p['sound'] else {}
+    heard = {k: loudness(path, fmt, p['rows'], p['fps'], k) for k in p['bands']}
     return {'tiles': {'ok': True, 'n': n, 'rows': [list(x) for x in p['rows']], **heard}, 'mime': 'image/png', 'format': 'png', 'width': sheet.shape[1], 'height': sheet.shape[0],
             'bytes': os.path.getsize(out), 'path': out}
 
