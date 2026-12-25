@@ -2,8 +2,8 @@
 
 **State (2026-12-25): built and tested, not deployed.** Until there is a farm the GitHub lane does everything and nothing here runs.
 
-Why: Actions are meant for the software of the repository they run in, and these jobs are not that. And a job starts sooner: its machine is ready with ffmpeg, the
-packages, the fonts and the browser, which a job on GitHub installs each time.
+Why: a job starts sooner and always on the same machine: ffmpeg, the packages, the fonts and the browser are there, a job on GitHub installs them each time. And
+the Actions of this repository are left with what they are for, its tests.
 
 | File | What |
 |---|---|
