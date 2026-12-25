@@ -3,6 +3,7 @@
 What it takes was checked by eye on 101 titles of 73 real 9:16 videos (2026-12-25): 55 went clean, the others stand on people, streets and patterns and are
 left alone. These tests pin what that rests on: only the letters change, a thing beside them or reaching in from outside stays, and a ground that is not calm is refused."""
 import os, sys, tempfile, time, unittest
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -124,12 +125,40 @@ class Letters(unittest.TestCase):
         t.off(30, P)
         self.assertLess(off(P, dark, bx).max(), 8, told)
 
+    def test_letters_that_grow_to_the_last_frame_leave_no_tips_behind(self):
+        """The words of an end card grow all the time: on its last frames they reach further than on any look at them, and the tips of the T and the Z stayed as sparks"""
+        dark, text = np.full((H, W, 3), 22, np.uint8), 'TAKE QUIZ'
+        whole = cv2.putText(dark.copy(), text, (130, 640), cv2.FONT_HERSHEY_DUPLEX, 5.2, (255,) * 3, 34, cv2.LINE_AA)
+        grown = lambda n: cv2.warpAffine(whole, cv2.getRotationMatrix2D((540, 580), 0, 0.8 + 0.2 * n / 89), (W, H), borderValue=(22,) * 3)
+
+        def bx(n):
+            y, x = np.nonzero(grown(n)[:, :, 0] > 60)
+            return x.min(), x.max() + 1, y.min(), y.max() + 1
+        (t,), told = learn(grown, [line(k / 2, k / 2 + 0.5, bx(15 * k + 7), text) for k in range(6)], text, rows=(270, 340))
+        for n in (0, 45, 82, 86, 89):
+            P = planes(grown(n))
+            t.off(n, P)
+            self.assertLess(off(P, dark, bx(n)).max(), 8, (n, told))
+
     def test_a_head_that_looks_in_from_below_stays(self):
         x0, x1, y0, y1 = box()
         head = cv2.circle(BLUR.copy(), (820, y1 + 160), 145, (90, 120, 160), -1)
         P = self.gone(head)
         at = slice(y1 + 16, y1 + 60), slice(700, 940)
         self.assertLess(np.abs(P[0][at].astype(np.int16) - planes(head)[0][at]).max(), 4)
+
+    def test_a_bottle_cap_that_comes_up_under_the_letters_keeps_its_top(self):
+        """It is as close to them as the edge of a letter that grew, but it goes on outside their place"""
+        with mock.patch(f'{__name__}.SCALE', 2.8):
+            text = 'ORDER NOW'
+            x0, _, _, y1 = box(text)
+            cap = cv2.rectangle(BLUR.copy(), (x0 + 100, y1 + 14), (x0 + 160, y1 + 140), (225, 225, 225), -1)
+            ground = lambda n: cap if 68 <= n <= 76 else BLUR          # no look at the title falls there
+            (t,), told = learn(lambda n: words(ground(n), text), [line(0, 3, box(text), text)], text)
+            P = planes(words(cap, text))
+        t.off(72, P)
+        at = slice(y1 + 23, y1 + 60), slice(x0 + 105, x0 + 155)
+        self.assertLess(np.abs(P[0][at].astype(np.int16) - planes(cap)[0][at]).max(), 4, told)
 
 
 class Judged(unittest.TestCase):
@@ -250,6 +279,25 @@ class WholeWay(FP.Read):
             self.assertLess(np.percentile(off(F[n], ground, box()), 99), 12, n)
         self.assertLess(np.percentile(off(F[46], after, box()), 99), 12)
 
+    def test_the_words_of_an_end_card_go_in_a_second_file_only(self):
+        """The first file shows the card as it was filmed; a caller lays the second one behind its own words"""
+        card, text, at = BLUR[::-1, ::-1], 'TAKE THE QUIZ', (150, 900)
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, 's.mp4'), os.path.join(d, 'o.mp4')
+            FP.write(src, lambda n: words(BLUR) if n < 30 else words(card, text, at), 60)
+            asks = [{'rows': [150, 200], 'times': [[0, 1]], 'shot': [0, 1], 'text': WORDS}, {'rows': [430, 480], 'times': [[1, 2]], 'shot': [1, 2], 'text': text, 'card': 1}]
+            r = lift.lift(src, 'mov', [], out, titles=asks)
+            self.assertEqual(([q['ok'] for q in r['title']['asked']], r['cards'], r['of'], r['rate']), ([True, True], 1, 60, 30), r)
+            first, second = ([lift.planes(b, W, H) for b in lift.frames(o, 'mov', lift.info(o, 'mov'))] for o in (out, lift.other_file(out)))
+            alone = lift.lift(src, 'mov', [], os.path.join(d, 'none.mp4'), titles=asks[1:])
+            self.assertEqual((alone['title']['asked'][0]['ok'], 'of' in alone), (True, False), 'words on a card alone make no file: nothing else is off this video')
+            self.assertFalse(os.path.exists(os.path.join(d, 'none.mp4')))
+        self.assertEqual((len(first), len(second)), (60, 60))
+        for F in first, second:
+            self.assertLess(np.percentile(off(F[20], BLUR, box()), 99), 12, 'the title is off both')
+        self.assertLess(np.percentile(off(second[45], card, box(text, at)), 99), 12)
+        self.assertLess(np.percentile(off(first[45], words(card, text, at), box(text, at)), 99), 12)
+
     def test_without_one_that_goes_there_is_no_file(self):
         with tempfile.TemporaryDirectory() as d:
             src, out = os.path.join(d, 's.mp4'), os.path.join(d, 'o.mp4')
@@ -273,10 +321,10 @@ class Asked(unittest.TestCase):
     def test_what_an_ask_may_hold(self):
         good = {'lift': 1, 'source': FP.T.S, 'bands': [], 'title': [{'rows': [160, 230], 'times': [[0, 3.4]], 'shot': [0, 3.4], 'text': WORDS}]}
         ask = lambda **k: {**good, 'title': [{**good['title'][0], **k}]}
-        for b in good, {**good, 'bands': [[0, 3, 400, 600]]}, {**good, 'title': good['title'] * 40}, {**good, 'print': []}:
+        for b in good, {**good, 'bands': [[0, 3, 400, 600]]}, {**good, 'title': good['title'] * 40}, {**good, 'print': []}, ask(card=1):
             self.assertEqual(media_job.batch_plan({'items': [{'k': 'lift1', 'body': b}]})[0][:2], ('lift1', 'lift'))
         for b in ({**good, 'title': []}, {**good, 'title': good['title'] * 41}, {**good, 'title': WORDS}, ask(rows=[230, 160]), ask(shot=[3, 3]), ask(shot=None), ask(times=[]), ask(text=5),
-                  ask(text='x' * 1501), ask(more=1)):
+                  ask(text='x' * 1501), ask(more=1), ask(card=0), ask(card=True)):
             with self.assertRaises(Exception, msg=b):
                 media_job.batch_plan({'items': [{'k': 'lift1', 'body': b}]})
 

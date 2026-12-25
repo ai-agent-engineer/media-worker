@@ -508,6 +508,8 @@ the letters says what is under them.
 - **Out:** the same file as for the captions and the fine print, one encode for all (a title alone is reason enough for a file), and `lift.title: {asked}`, one answer per
   ask in order: `ok`, or `why` the title stays (`nobody read it`, `no calm ground`, `it can still be read`); `rows`, `cols` = where its words stand, `shown` = the seconds it is
   gone from, `calm` = how far the ground is off its own slow course round the words and close to the letters, in grey levels. A title goes whole or not at all.
+- **Words on a shot the caller shows as it is** (an end card), `card: 1` in the ask: they go off in a second file only, the first one but for them, hosted beside it; its link is
+  `lift.cards`. It is made when there is a first file and such a title went. `lift.of`, `lift.rate` = how many frames the files have and how many a second.
 - **How:** the head of the file. In every frame the ground is laid from what stands round the words, from coarse to fine; what is off it is a letter, its outline, its
   shadow or its plate and is painted with the ground. What stands mostly outside the words, or only reaches in, is another thing and keeps its bytes. A
   fade is followed only while what stands there is shaped like the title.

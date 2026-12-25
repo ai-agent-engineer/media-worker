@@ -168,14 +168,14 @@ class Media(unittest.TestCase):
     def test_a_job_of_no_record_hosts_its_files_and_leaves_its_answer_in_a_file(self):
         picture = {'output_format': 'png', 'width': 4, 'height': 2, 'elements': [{'type': 'image', 'source': 'https://fal.media/a.png'}]}
 
-        def one(job, error=None):
+        def one(job, error=None, more={}):
             hosted = []
 
             def draw(body, files, path, info):
                 self.assertFalse(os.path.exists(says))                   # no answer before the end: one that stops halfway leaves none
                 if error: raise error
                 with open(path, 'wb') as f: f.write(b'png')
-                return {'format': 'png', 'bytes': 3}
+                return {'format': 'png', 'bytes': 3, **more}
             with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as x:
                 for target, name, stub in [(media_job.stills, 'plan', lambda body: body), (media_job.stills, 'render', draw), (media_job, 'fetch_all', lambda urls, *_, **__: {}),
                                            (media_job, 'host', lambda path, name, mime: hosted.append((name, mime)) or 'https://files.example/' + name)]:
@@ -197,6 +197,10 @@ class Media(unittest.TestCase):
         self.assertNotIn('files.example', said)                          # the answer goes to its caller, not into a log
         res, hosted, code, _ = one(job, RuntimeError('the engine stopped'))
         self.assertEqual((res['state'], res['error'], res['ran'], hosted, code), ('failed', 'the engine stopped', 'n1', [], 1))
+        # a lift's second file is hosted beside the first, and its link goes into the lift's own numbers
+        res, hosted, *_ = one(job, more={'cards': '/tmp/x.cards.png', 'lift': {'ok': True}})
+        self.assertEqual((res['outs'][0]['out'], res['outs'][0]['lift']['cards'], [n for n, _ in hosted]),
+                         ('https://files.example/job-alone-a-fc-7.png', 'https://files.example/job-alone-a-cards-fc-7.png', ['job-alone-a-fc-7.png', 'job-alone-a-cards-fc-7.png']))
         self.assertEqual([one({**job, 'items': []})[0][k] for k in ('state', 'why')], ['refused', f'a batch needs 1-{media_job.MAX_ITEMS} items'])
 
 
