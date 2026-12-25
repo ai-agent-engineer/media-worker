@@ -27,6 +27,8 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
      or join body ({join: 1, fps, width, height, parts, level?} → parts of several videos as one, engine/join.py, 2026-12-25)
      or film body ({film: 1, …a Creatomate video body…, against?} → that video, engine/film.py, 2026-12-25: refused on a machine without its drawing packages);
      k = the caller's own id of the item (a number or a short word, unique in the batch); the sources are downloaded once.
+     Any body may come as {packed: base64 of the raw deflate of its JSON} (2026-12-25): the field holds 100k and every look at the job reads it whole.
+     A key beside packed is added to it.
 The worker answers in the same object (the other keys of the field and of the job stay):
     state  running -> one of
            done     mix: out = hosted WAV (48 kHz stereo), seconds, bytes, peakDb, rmsDb, gainDb
@@ -52,7 +54,7 @@ One job at a time per record field: the field is read and written whole, so two 
 
 The repository is public, and so are its Actions logs: nothing from the record (URLs, names, field values) is printed;
 stdout gets step names, counts and timings only."""
-import argparse, concurrent.futures, hashlib, json, os, re, subprocess, sys, time, traceback, urllib.parse
+import argparse, base64, concurrent.futures, hashlib, json, os, re, subprocess, sys, time, traceback, urllib.parse, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'engine'))
@@ -84,6 +86,7 @@ MAX_ITEMS = 120  # 40 until 2026-12-23, 60 until 2026-12-24: 40 stills take 33-5
 # recipe's clean copies live): a job record somebody edited by hand cannot make the runner fetch anything else
 HOSTS = re.compile(r'(?:[a-z0-9-]+\.)*(?:fal\.media|fal\.ai|backblazeb2\.com)|d2h7xmz5gqybh9\.cloudfront\.net')
 MAX_FILE = 200 << 20
+MAX_BODY = 4 << 20                    # characters of a packed body
 CLEAN = {k: v for k, v in os.environ.items() if k not in ('AIRTABLE_TOKEN', 'FAL_KEY', 'GITHUB_TOKEN')}
 
 
@@ -157,6 +160,20 @@ def fetch_all(urls, folder, workers=8, tries=3):
 REFUSED = (audiomix.Refused, stills.Refused)
 
 
+def unpacked(body, n):
+    """An item's body, which may come small: {"packed": base64 of the raw deflate of its JSON, and keys beside it}. A finished video's 75,000 characters are 9,000 then."""
+    if not isinstance(body, dict) or 'packed' not in body:
+        return body
+    try:
+        z = zlib.decompressobj(-15)
+        inside = json.loads(z.decompress(base64.b64decode(body['packed'], validate=True), MAX_BODY))
+        if not z.eof or not isinstance(inside, dict):
+            raise ValueError
+    except (ValueError, TypeError, zlib.error):
+        raise audiomix.Refused(f'item {n}: packed is not a body') from None
+    return {**inside, **{k: v for k, v in body.items() if k != 'packed'}}
+
+
 def batch_plan(job):
     """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'lines' | 'lift' | 'cut' | 'join' | 'film' | 'tiles' | 'level' | 'grid' | 'mix', body)]. Raises Refused."""
     items = job.get('items')
@@ -172,7 +189,7 @@ def batch_plan(job):
         if str(k) in seen:
             raise audiomix.Refused(f'item {n}: k {k} is used twice')
         seen.add(str(k))
-        body = it['body']
+        body = unpacked(it['body'], n)
         try:
             if heal.is_heal(body):
                 heal.plan(body)

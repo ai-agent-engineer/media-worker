@@ -4,7 +4,7 @@ The engine itself was checked against Creatomate's own renders of one real job (
 8 full-frame jpg stills and 7 png contact sheets of 1-27 tiles from three source videos): mean difference 0.35-1.18 levels per
 image, 1.72 on the worst 270 x 480 tile; same frames (the first at or after the moment), same layout, same opaque black where
 no tile is drawn. These tests pin the rules that match came from, so a later change cannot drift away from it unnoticed."""
-import hashlib, json, os, subprocess, sys, tempfile, unittest
+import base64, hashlib, json, os, subprocess, sys, tempfile, unittest, zlib
 
 import numpy as np
 
@@ -151,6 +151,20 @@ class Stills(unittest.TestCase):
         for n in (0, 121):
             with self.assertRaises(media_job.audiomix.Refused):
                 media_job.batch_plan({'items': [{'k': i, 'body': still} for i in range(n)]})
+
+    def test_a_body_may_come_packed(self):
+        # as a Code step packs it: zlib.deflateRawSync(JSON.stringify(body)).toString('base64'); a key beside `packed` is added to the body
+        def small(v, end=True):
+            z = zlib.compressobj(9, zlib.DEFLATED, -15)
+            return base64.b64encode(z.compress(json.dumps(v).encode()) + (z.flush() if end else z.flush(zlib.Z_SYNC_FLUSH))).decode()
+        still = {'output_format': 'jpg', 'width': 72, 'height': 128, 'elements': [{'type': 'video', 'source': 'https://v3b.fal.media/files/b/x/clip.mp4', 'fit': 'cover', 'time': 0}]}
+        plan = lambda b: media_job.batch_plan({'items': [{'k': 'q', 'body': b}]})
+        self.assertEqual(plan({'packed': small(still), 'snapshot_time': 1}), plan({**still, 'snapshot_time': 1}))
+        with self.assertRaisesRegex(media_job.audiomix.Refused, 'unknown body keys: index'):
+            plan({'packed': 'q1bKzEtJrVCyMqwFAA==', **still, 'snapshot_time': 1})                # packed by Node: {"index":1}
+        for bad in ('', 'not base64!', small(still)[:40], small(still, end=False), small([still]), small('x'), small({'a': 'x' * (5 << 20)}), None, 7, {}):
+            with self.subTest(str(bad)[:20]), self.assertRaisesRegex(media_job.audiomix.Refused, 'item 0: packed is not a body'):
+                plan({'packed': bad, 'snapshot_time': 1})
 
     def test_batch_local(self):
         # worker/media_job.py local mode: one still and one audio body in one batch, outputs in the items' order
