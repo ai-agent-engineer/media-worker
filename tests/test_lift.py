@@ -239,19 +239,23 @@ class Lift(unittest.TestCase):
         def run(cmd, **k):
             if os.path.basename(str(cmd[1])) != 'lift.py':
                 return real(cmd, **k)
-            seen.update(k['env'], bands=[json.loads(c) for c in cmd[3:5]])
+            seen.update(k['env'], asked=[json.loads(c) for c in cmd[3:-2]])
             with open(cmd[-1], 'w') as f:
                 json.dump(answer, f)
-            if answer['lift']['ok']:
-                real(['cp', self.out, cmd[5]], check=True)
+            if answer['lift']['ok'] or answer['lift'].get('print'):
+                real(['cp', self.out, cmd[-2]], check=True)
         with mock.patch.dict(os.environ, {'AIRTABLE_TOKEN': 'x', 'FAL_KEY': 'y'}), mock.patch.object(lift, '_packages', return_value='/lib'), \
                 mock.patch.object(lift.subprocess, 'run', side_effect=run):
             out = go()
-            self.assertEqual((out[1]['lift']['ok'], out[1]['lines']['ok'], out[1]['format'], out[1]['width'], seen.pop('bands')), (True, True, 'mp4', W, [[[0.0, 4.0, 600.0, 700.0]], [[1.0, 2.0]]]))
+            self.assertEqual((out[1]['lift']['ok'], out[1]['lines']['ok'], out[1]['format'], out[1]['width'], seen.pop('asked')), (True, True, 'mp4', W, [[[0.0, 4.0, 600.0, 700.0]], [[1.0, 2.0]], []]))
             self.assertEqual(sorted(seen), ['LANG', 'PATH', 'PYTHONPATH'])
             answer['lift'] = {'ok': False, 'why': 'no see-through plate'}
             out = go()
             self.assertEqual((out[1]['lift']['ok'], out[1]['lines']['ok'], out[1]['format']), (False, True, 'json'))
+            answer['lift'] = {'ok': False, 'why': 'no bands', 'print': {'lines': [{'rows': [700, 720]}], 'asked': [{'ok': True}]}}
+            body.update(bands=[], print=[{'rows': [700, 720], 'times': [[0, 4]], 'text': 'Prices may vary'}])
+            out = go()
+            self.assertEqual((out[1]['lift']['print']['asked'], out[1]['format'], seen.pop('asked')), ([{'ok': True}], 'mp4', [[], [[1.0, 2.0]], [{'rows': [700.0, 720.0], 'times': [[0.0, 4.0]], 'text': 'Prices may vary'}]]), 'fine print alone is reason enough for a file')
 
 
 class Parts(unittest.TestCase):

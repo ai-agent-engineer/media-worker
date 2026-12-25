@@ -8,7 +8,8 @@ same numbers on every pixel of every caption of a video. Taken off by that sum t
 strokes of the letters, and most of them stand elsewhere a caption earlier or later. No model, no cost, no invention.
 
     body = {"lift": 1, "source": URL, "bands": [[from, to, y0, y1], ...], "keep": [[from, to], ...]}        (bands as in lines.py: where captions stand;
-           keep, optional = the seconds that stay as they are: shots the caller does not show from this file. Their captions are read all the same)
+           keep, optional = the seconds that stay as they are: shots the caller does not show from this file. Their captions are read all the same;
+           print, optional = where the fine print stands, fineprint.py's asks: it goes off every frame in the same pass, kept shots too. With it bands may be [])
 The file is the video without those captions (H.264, no sound, same size, rate and number of frames; everything else is only encoded again).
 The answer has `lines` (lines.py's own answer: this item reads the bands first) and
     lift: {ok: true, pages, frames, plates: [{through, pages}], done: [[from, to, x0, x1, y0, y1, frames, missed, near], ...], opaque, unclear, dense, seconds, took}
@@ -16,7 +17,8 @@ done = the captions taken off: the seconds of their first frame and of the end o
 many frames, how many frames inside that time kept it, and the share of the letters' pixels that frames of other captions had (a hand's come from its own).
 opaque = captions on a plate nothing shows through, unclear = whose letters or sides do not stand out, dense = whose letters with their outline hide most of
 the plate, so that too much would have to be painted: all three stay as they are. took = seconds by step.
-{ok: false, why} = nothing to take off or it could not be done: then there is no video and the caller goes on with its source.
+{ok: false, why} = no caption to take off or it could not be done. print = fineprint.py's report, when it was asked, {lines: [], asked: [], why} when that
+failed or there was no time left for it: a line that came off is reason enough for a video. Without either there is no video and the caller goes on with its source.
 
 How: lines.py says which lines stand where and when. In three frames of each caption every straight line near its letters is tried as a side of the plate:
 the samples inside must be the same function of the samples outside, in brightness and in both colours (`proof`). The few functions that explain most
@@ -32,7 +34,7 @@ line) is no source, and where a plate reaches it its letters stay whole (`Print`
 
 This file runs twice, like lines.py: the worker imports it (numpy only, plan and render), and render() starts it as a program of its own with the
 reader's packages (opencv among them) and without the job's secrets."""
-import concurrent.futures, json, math, mmap, multiprocessing, os, subprocess, sys, time
+import collections, concurrent.futures, json, math, mmap, multiprocessing, os, subprocess, sys, time
 
 import numpy as np
 
@@ -51,6 +53,7 @@ OTHER = 1.12                # so many times what the plate takes from the pictur
 ROWS = 12                   # how many places for its plates a video has
 ROUND = range(0, 64, 2)     # pixels at 1080: the corners' radius
 KEEPS = 200                 # stretches that stay as they are
+ASKS = 60                   # times a line of fine print was seen (fineprint.py) in one video
 AROUND = 0.35               # seconds before and after a caption in which its plate is looked for
 BLINK = 5                   # frames between two frames of a caption that do not tell: it stands there too
 RIM, BESIDE = 3, 5          # pixels at 1080: the rim itself is bridged from BESIDE pixels on both sides
@@ -68,7 +71,8 @@ CRUMB, TINT, TINY = 12, 8, 15       # a filled pixel's grey levels off a thin li
 STEPS, SOME, WELL = (4, 8, 12, 18, 26), 0.02, 4     # frames back and forth in which a hand that moves shows what it hid; from which share of the letters on they are asked; and how well (grey levels) nine tenths of the pixels must agree to ask no more
 BACK, STATES, RANKS = 2.5, 4, 3     # seconds and captions back and forth in which the letters' pixels are looked for, and how many frames a pixel may try
 CUT = 18                    # grey levels between two small frames: another shot
-CRF, LONGEST, SECONDS = 14, 150, 330
+CRF, LONGEST, SECONDS = 14, 150, 420
+LEAVE = 45, 0.03              # seconds the fine print takes at most, and more per frame: with less left of SECONDS it stays, so that the captions are not lost with it
 
 
 def is_lift(body):
@@ -77,12 +81,19 @@ def is_lift(body):
 
 def plan(body):
     """Check a lift body; raises Refused."""
-    if body.get('lift') != 1 or isinstance(body.get('lift'), bool) or set(body) - {'keep'} != {'lift', 'source', 'bands'}:
+    if body.get('lift') != 1 or isinstance(body.get('lift'), bool) or set(body) - {'keep', 'print'} != {'lift', 'source', 'bands'}:
         raise Refused('lift v1 with source and bands expected')
-    keep, secs = body.get('keep', []), lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1000
-    if not isinstance(keep, list) or len(keep) > KEEPS or not all(isinstance(q, list) and len(q) == 2 and all(map(secs, q)) and q[0] < q[1] for q in keep):
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1000
+    spans = lambda v, most: isinstance(v, list) and len(v) <= most and all(isinstance(q, list) and len(q) == 2 and all(map(number, q)) and q[0] < q[1] for q in v)
+    keep, ask = body.get('keep', []), body.get('print', [])
+    if not spans(keep, KEEPS):
         raise Refused(f'keep = at most {KEEPS} times [from, to] in seconds')
-    return {**reading.plan({'lines': 1, 'source': body['source'], 'bands': body['bands']}), 'keep': [[float(v) for v in q] for q in keep]}
+    if not isinstance(ask, list) or len(ask) > ASKS or not all(isinstance(q, dict) and set(q) == {'rows', 'times', 'text'} and isinstance(q['text'], str) and len(q['text']) <= 1500 and q['times'] and spans([q['rows']], 1) and spans(q['times'], KEEPS) for q in ask):
+        raise Refused(f'print = at most {ASKS} times {{rows: [y0, y1], times: [[from, to], ...], text}}')
+    # a video with fine print and no caption is asked with no bands: nothing is read then
+    got = reading.plan({'lines': 1, 'source': body['source'], 'bands': body['bands'] or ([[0, 1, 0, 100]] if ask else [])})
+    return {**got, 'bands': got['bands'] if body['bands'] else [], 'keep': [[float(v) for v in q] for q in keep],
+            'print': [{'rows': [float(v) for v in q['rows']], 'times': [[float(v) for v in t] for t in q['times']], 'text': q['text']} for q in ask]}
 
 
 # ── the captions ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1096,19 +1107,32 @@ def outline(plates, F, k, cv2):
     return max((n for n in range(1, far - 3) if len(seen[n]) > 300 and abs(np.median(seen[n]) - 1) > SHADE), default=0)
 
 
-def write(path, fmt, V, F, top, out):
-    """The video again with the rows of F in their place. -> frames written"""
-    w, h, rows, n = V['w'], V['h'], F[0][0].shape[0], 0
+def write(path, fmt, V, F, top, out, prints=(), threads=4):
+    """The video again with the rows of F in their place and then without the lines of fine print. -> frames written"""
+    w, h, rows, n = V['w'], V['h'], F[0][0].shape[0] if F else 0, 0
+
+    def done(n, b):
+        P = planes(b, w, h)
+        if n < len(F):
+            for p, z, k in zip(P, F[n], (1, 2, 2)):
+                p[top // k:(top + rows) // k] = z
+        for line in prints:
+            line.off(n, P, V)
+        return b
+
     enc = subprocess.Popen(['ffmpeg', '-nostdin', '-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', V['pix'], '-s', f'{w}x{h}', '-r', V['rate'], '-i', '-',
                             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(CRF), '-pix_fmt', V['pix'], *V['tags'], '-movflags', '+faststart', '-f', 'mp4', out],
                            stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV)
     try:
-        for b in frames(path, fmt, V):
-            if n < len(F):
-                for P, z, k in zip(planes(b, w, h), F[n], (1, 2, 2)):
-                    P[top // k:(top + rows) // k] = z
-            enc.stdin.write(b)
-            n += 1
+        with concurrent.futures.ThreadPoolExecutor(threads) as ex:
+            wait = collections.deque()
+            for b in frames(path, fmt, V):
+                wait.append(ex.submit(done, n, b))
+                n += 1
+                if len(wait) > 3 * threads:
+                    enc.stdin.write(wait.popleft().result())
+            while wait:
+                enc.stdin.write(wait.popleft().result())
         enc.stdin.close()
     except BrokenPipeError:
         pass
@@ -1117,15 +1141,47 @@ def write(path, fmt, V, F, top, out):
     return n
 
 
-def lift(path, fmt, lines, out, threads=4, keep=()):
-    """The video at path without its captions on a see-through plate -> the answer; the file at out only when something was taken off"""
+def lift(path, fmt, lines, out, threads=4, keep=(), ask=(), until=math.inf):
+    """The video at path without its captions on a see-through plate -> the answer; the file at out only when something was taken off. ask = lines of fine
+    print that go off as well (fineprint.py): what became of them is in `print`, and one that went is reason enough for a file. until = when all must be done"""
+    t0, V = time.time(), info(path, fmt)
+    got, F, top = off(path, fmt, V, lines, threads, keep)
+    prints, told = [], {}
+    if ask:
+        prints, told = _prints(path, fmt, V, ask, F, top, threads, until)
+        got.setdefault('took', {})['print'] = round(time.time() - t0 - got['seconds'], 1)
+    t = time.time()
+    if got['ok'] or prints:
+        n = write(path, fmt, V, F, top, out, prints, threads)
+        if F and n != len(F):
+            raise RuntimeError('not as many frames as were read')
+        got.setdefault('took', {})['write'] = round(time.time() - t, 1)
+    return {**got, 'seconds': round(time.time() - t0, 1), **told}
+
+
+def _prints(path, fmt, V, ask, F, top, threads, until):
+    """The lines of fine print and what is told of them. Whatever goes wrong here costs the caller no caption: they then stay, and `print` says why"""
+    count = len(F) or int(probe(path, fmt)['dur'] * V['fps']) + 1
+    no = lambda why: ([], {'print': {'lines': [], 'asked': [], 'why': why}})
+    if time.time() + LEAVE[0] + LEAVE[1] * count > until:
+        return no('no time left for it')
+    try:
+        import fineprint
+        prints, asked = fineprint.learn(path, fmt, V, ask, count, F, top)
+        fineprint.measure(path, fmt, V, prints, F, top, threads)
+        return prints, {'print': fineprint.report(prints, asked, V)}
+    except Exception as e:
+        return no('it failed: ' + type(e).__name__)
+
+
+def off(path, fmt, V, lines, threads, keep):
+    """The captions off the rows they stand on -> (the answer, those rows of every frame, the first of them); no rows when nothing came off"""
     import cv2
     cv2.setNumThreads(1)
     t0, at = time.time(), {}
     mark = lambda name: at.update({name: round(time.time() - t0 - sum(at.values()), 1)})
-    V = info(path, fmt)
     caps, k = captions(lines), V['w'] / 1080
-    no = lambda why, **more: {'ok': False, 'why': why, 'pages': len(caps), **more, 'seconds': round(time.time() - t0, 1)}
+    no = lambda why, **more: ({'ok': False, 'why': why, 'pages': len(caps), **more, 'seconds': round(time.time() - t0, 1)}, [], 0)
     if not caps:
         return no('no lines in the bands')
     reach = (FAR_Y + 30) * k
@@ -1202,15 +1258,12 @@ def lift(path, fmt, lines, out, threads=4, keep=()):
         long_first = sorted(range(len(plates)), key=lambda i: -len(plates[i].on) * plates[i].cov.size)
         near = [s for _, s in sorted(zip(long_first, ex.map(_filled, long_first)))]
     mark('fill')
-    if write(path, fmt, V, F, top, out) != len(F):
-        raise RuntimeError('not as many frames as were read')
-    mark('write')
     X, Y = 1000 / V['w'], 1000 / V['h']
     kept = np.cumsum(stay)      # a caption with a kept shot in the middle is told in two parts
     done = [[round(r[0] / V['fps'], 2), round((r[-1] + 1) / V['fps'], 2), *(round(v, 1) for v in (p.rc[0] * X, p.rc[1] * X, (p.rc[2] + top) * Y, (p.rc[3] + top) * Y)),
              len(r), r[-1] + 1 - r[0] - len(r), round(s, 2)] for p, s in zip(plates, near) for r in ([n for n in p.on if kept[n] == j] for j in sorted({kept[n] for n in p.on}))]
     return {'ok': True, 'pages': len(caps), 'frames': sum(1 for h in on if h), 'plates': [{'through': round(s, 3), 'pages': sum(p.kind == j for p in plates)} for j, (s, _) in enumerate(kinds)],
-            'done': done, 'opaque': opaque, 'unclear': unclear, 'dense': len(dense), 'seconds': round(time.time() - t0, 1), 'took': at}
+            'done': done, 'opaque': opaque, 'unclear': unclear, 'dense': len(dense), 'seconds': round(time.time() - t0, 1), 'took': at}, F, top
 
 
 # ── the worker's side ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1231,11 +1284,11 @@ def render(body, files, base):
     if probe(path, fmt)['dur'] > LONGEST:
         raise Refused(f'the source is longer than {LONGEST} s')
     env = {**ENV, 'PYTHONPATH': _packages(os.path.dirname(os.path.abspath(base)))}
-    subprocess.run([sys.executable, os.path.abspath(__file__), path, json.dumps(p['bands']), json.dumps(p['keep']), base + '.mp4', base + '.read.json'], check=True, timeout=SECONDS, env=env,
+    subprocess.run([sys.executable, os.path.abspath(__file__), path, *(json.dumps(p[k]) for k in ('bands', 'keep', 'print')), base + '.mp4', base + '.read.json'], check=True, timeout=SECONDS, env=env,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with open(base + '.read.json') as f:
         got = json.load(f)
-    if not got['lift']['ok']:
+    if not got['lift']['ok'] and not got['lift'].get('print', {}).get('lines'):
         return _answer(got, base)
     v = probe(base + '.mp4', 'mov')
     return {**got, 'mime': 'video/mp4', 'format': 'mp4', 'width': v['width'], 'height': v['height'], 'seconds': round(v['dur'], 3), 'bytes': os.path.getsize(base + '.mp4'), 'path': base + '.mp4'}
@@ -1249,10 +1302,11 @@ def render_safe(body, files, base):
         return _answer({'lift': {'ok': False, 'why': 'it failed: ' + type(e).__name__}}, base)
 
 
-def main(source, bands, keep, out, answer):
-    read = reading.lines(source, json.loads(bands), *reading.reader())
+def main(source, bands, keep, ask, out, answer):
+    until, bands = time.time() + SECONDS - 5, json.loads(bands)
+    read = reading.lines(source, bands, *reading.reader()) if bands else {'ok': False, 'why': 'no bands'}
     try:
-        got = lift(source, sniff(source), read['lines'], out, keep=json.loads(keep))
+        got = lift(source, sniff(source), read.get('lines', []), out, keep=json.loads(keep), ask=json.loads(ask), until=until)
     except Exception as e:              # the lines are an answer of their own
         got = {'ok': False, 'why': str(e) if isinstance(e, Refused) else 'it failed: ' + type(e).__name__}
     with open(answer, 'w') as f:
@@ -1260,4 +1314,4 @@ def main(source, bands, keep, out, answer):
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:6])
+    main(*sys.argv[1:7])

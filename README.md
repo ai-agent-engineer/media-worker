@@ -113,6 +113,7 @@ come from the same page.
 | `engine/sweep.py` | a batch item too: words of the source that still show in the finished video, every frame read (below) |
 | `engine/lines.py` | a batch item too: the text lines in some rows of a video, six looks a second, with the edges of the plate behind them (below) |
 | `engine/lift.py` | a batch item too: captions on a see-through plate taken off a video, the plate by its own sum, the letters from the frames beside (below) |
+| `engine/fineprint.py`, `engine/heal.py` | part of the lift: the fine print (the legal line) goes off the whole video in the same pass, letter by letter (below) |
 | `engine/level.py` | a batch item and a function for the other engines: a finished video at one loudness, its picture copied (below) |
 | `engine/tiles.py` | a batch item too: chosen frames of a video, very small and side by side, in one picture (below) |
 | `engine/grid.py` | a batch item too: sheets of small grey cells from many moments of one or two videos, all sheets from one pass (below) |
@@ -425,7 +426,7 @@ for a second between two of them; this looks six times a second.
 - **Speed:** 0.4-0.6 s per second of video on four free cores (19 s for 46 s, 25 s for 40 s of a busy picture), beside the batch's other items; at
   most 170 s, then `{ok: false}`.
 
-### Captions on a see-through plate (`engine/lift.py`, batch item `{lift: 1, source, bands, keep}`, 2026-12-24)
+### Captions on a see-through plate (`engine/lift.py`, batch item `{lift: 1, source, bands, keep, print}`, 2026-12-24)
 An eraser that redraws the picture where it finds letters did not find them on a dark plate that lets a fifth of the picture through, or took the
 words and left the plate, or painted other hands. Such a plate hides nothing: inside it stands `through` x the picture + a constant.
 - **In:** `bands` as for `lines`; an upright 8 bit 4:2:0 video with a steady frame rate, at most 150 s. `keep: [[from, to], …]` (optional): seconds
@@ -441,7 +442,29 @@ words and left the plate, or painted other hands. Such a plate hides nothing: in
   agrees to 1-3 pixels, the constant to a part of a level.
 - **What stays visible:** scraps where a hand moves fast under big letters, smooth patches where an app scrolls under them and no frame shows the place.
   Lay a new caption on the same spot, as the caller does, and little of it is seen.
-- **Speed:** 1-2 minutes for 30-45 s of video on four free cores, the reading apart; at most 330 s in all, then `{ok: false}`.
+- **Speed:** 1-2 minutes for 30-45 s of video on four free cores, the reading apart; at most 420 s in all, then `{ok: false}`.
+
+### The fine print in the same pass (`engine/fineprint.py`, field `print` of the lift item, 2026-12-25)
+A legal line is a constant overlay: the same white letters with the same shadow on the same pixels for the whole video. An eraser redraws shoes, floors
+and buttons there, a blurred band hides them. Here they are computed back, and only under the letters' solid strokes something is filled in.
+- **In:** `print: [{rows: [y0, y1], times: [[from, to], …], text}, …]`, at most 60: where (thousandths of the height), when (s) and as what a reader saw it.
+  A guess is enough: the rows may be off by 110 ‰, the line may stand longer than was said. `bands: []` is allowed with it: a video without captions.
+- **Out:** the same file as for the captions, one encode for both (a line alone is reason enough for a file, `lift.ok` speaks of captions only), and
+  `lift.print: {lines, asked}`. `lines` = what was taken off: `rows`, `cols`, the `text` as read, `shown` = the seconds it is gone from, to the frame,
+  `left` = how much of it is still there (0-1), `trace`. `asked` = one answer per ask, in order: `ok`, which `lines`, `cover` = how much of the asked text they
+  have, `rest` = seconds of its time in which a line may still stand, or `why` nothing was touched.
+- **How:** the head of the file and of `engine/heal.py`. What stays light on nearly every frame is one picture with the line in white on dark; it is read,
+  and only lines whose words were asked for are taken. 110 frames of its time give every pixel's share of the picture that gets through and what the letter adds;
+  every frame then says how strongly the line stands there, so a fade or a cut is followed to the frame. What comes back is kept where it says more
+  than the print's own packing noise, elsewhere the ground beside the letter is laid there.
+- **Dark letters** go the same way on the negative. A **still picture** says nothing of what is under the letters: there only the strokes and
+  their shadow are painted. A creative with **two lines** one after the other (other words, another height) has both taken off.
+- **Measured on 25 of the caller's sources (2026-12-25):** every one found, all of the asked words covered, at most 0.007 of a line left over moving
+  pictures and 0.03 over a still photo. Black words on a drawing that stands still are the one that cannot go: more than a tenth of the line would
+  still show, so nothing is touched and `why` says how much.
+- **What stays visible:** a faint trace on a white app screen that scrolls, specks on a fine pattern. The caller lays its own line on the same spot.
+- **Time:** 20-50 s to learn a line, 15-60 s to follow it, beside the captions' own time on four free cores. The captions come first: with less
+  than 45 s + 0.03 s a frame of the lift's 420 s left, or when the line fails, the captions still go and `lift.print.why` says so.
 
 ### Sheets of cells (`engine/grid.py`, batch item `{grid: 1, src, t, w, h, top, ch, cols}`, 2026-12-24)
 - **What for:** the caller's text-free copy measures letters by comparing the source with its cleaned copy, strip beside strip, 7-15 times a
