@@ -113,6 +113,17 @@ class Letters(unittest.TestCase):
         P = self.gone(two, lines=[line(0, 3, box(), WORDS), line(0, 3, box('JOIN THE CAPSULE', (90, 490)), 'JOIN THE CAPSULE')])
         self.assertLess(np.percentile(off(P, two, box(), 0), 99), 10, 'their light is not smeared into its place')
 
+    def test_letters_that_fill_the_picture_from_side_to_side_have_ground_round_them(self):
+        """A button on an end card, 155 pixels tall: its place was larger than the part that was looked at, no ground was left and a grey box stood there"""
+        dark, text, at = np.full((H, W, 3), 22, np.uint8), 'QUIZ', (60, 700)
+        f = cv2.putText(dark.copy(), text, at, cv2.FONT_HERSHEY_DUPLEX, 8.6, (255,) * 3, 30, cv2.LINE_AA)
+        y, x = np.nonzero(f[:, :, 0] > 60)
+        bx = x.min(), x.max() + 1, y.min(), y.max() + 1
+        (t,), told = learn(lambda n: f, [line(0, 3, bx, text)], text, rows=(260, 370))
+        P = planes(f)
+        t.off(30, P)
+        self.assertLess(off(P, dark, bx).max(), 8, told)
+
     def test_a_head_that_looks_in_from_below_stays(self):
         x0, x1, y0, y1 = box()
         head = cv2.circle(BLUR.copy(), (820, y1 + 160), 145, (90, 120, 160), -1)

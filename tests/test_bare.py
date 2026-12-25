@@ -15,6 +15,7 @@ LINE = 7                                    # pixels the black line reaches from
 ROWS = Y0 - 120, Y1 + 120                   # the part of the frame that is compared
 #         first frame, frame after the last, words
 MOVES = [(4, 30, 'every morning'), (30, 60, 'and now'), (66, 78, 'so easy'), (86, 104, 'I love it'), (112, 120, 'never seen')]
+BUTTONS = [(82, 87, 'so'), (87, 92, 'it')]
 STANDS = [(4, 26, 'every morning'), (26, 48, 'and now'), (54, 80, 'I love it')]
 
 
@@ -60,6 +61,16 @@ def printed(n):
     cv2.putText(m, 'Generative content, not a real customer', (200, Y1 + 90), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 255, 2, cv2.LINE_AA)
     m = m[..., None].astype(np.float32) / 255
     return np.rint(f * (1 - 0.8 * np.roll(m, (2, 2), (0, 1))) * (1 - m) + 255 * m).astype(np.uint8)
+
+
+def buttons(n):
+    """The same, and on it for a moment each, on the captions' rows but beside them, short words in white with a black line round them"""
+    f = app(n)
+    for a, b, t in BUTTONS:
+        if a <= n < b:
+            ink, both = (np.roll(m, -300, 1) for m in letters(t, LINE))
+            f = np.rint(f * (1 - both) + 255 * ink).astype(np.uint8)
+    return f
 
 
 def video(path, ground, frames, captions, soft=0.0, box=None, line=LINE, hard=None):
@@ -153,6 +164,16 @@ class Bare(unittest.TestCase):
         """The second search begins only where the first gives nothing"""
         with mock.patch.object(bare, 'cast_of', side_effect=AssertionError('not asked for')):
             self.assertTrue(self.run_(app, 90, STANDS, soft=0.6)[0]['ok'])
+
+    def test_a_look_that_only_a_few_of_the_captions_have_is_not_theirs(self):
+        """Seven round buttons of an app were the "captions" of a video, and its 64 real ones stayed"""
+        also = [[a / 30, b / 30, 1000 * (words(t)[0] - 300) / W, 1000 * (words(t)[1] - 300) / W, 1000 * Y0 / H, 1000 * Y1 / H, None, None, None, None, t] for a, b, t in BUTTONS]
+        r, made, _, want = self.run_(buttons, 92, STANDS, also=also, line=0, soft=0.6)
+        self.assertEqual((r['ok'], r['bare'].get('soft'), r['bare']['pages']), (True, True, 3), r)
+        self.assertLess(np.abs(made - want)[82:].mean(), 3, 'the buttons stay')
+        with mock.patch.object(bare, 'MANY', 1.01):
+            r = self.run_(buttons, 92, STANDS, also=also, line=0, soft=0.6)[0]
+        self.assertEqual((r['ok'], r['bare']['why']), (False, 'only a few of the captions have this look'), r)
 
 
 class Steady(unittest.TestCase):

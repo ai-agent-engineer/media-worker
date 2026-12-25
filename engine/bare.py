@@ -15,10 +15,10 @@ without it tell how much (`shade_of`), and it is taken off by that sum. What the
 no caption for this file: the video is told so and nothing is touched (`off_by`).
 The pixels of the letters and their line come from the frames beside, lift.Fill, as with every caption.
 
-Letters with a shadow and no line (2026-12-25: one original in nine): where the first search gives nothing that can be taken off, a second one takes a white piece for
-a letter when the ring round it is only darker than white, on the rows of the captions' own size (`SOFT`). That says less about a piece, so the rows, the type's height
+Letters with a shadow and no line (2026-12-25: one original in nine): where the first search explains less than most of the lines in the captions' size (`few`: a
+screen full of round buttons gave it seven "captions"), a second one takes a white piece for a letter when the ring round it is only darker than white, on the rows of the captions' own size (`SOFT`). That says less about a piece, so the rows, the type's height
 and the middle must hold as before, and what tells in the end is the same sum: the shadow's shape is fitted on the pairs of frames with and without a page
-(`cast_of`), and when the picture without its page is not the one beside, nothing is touched."""
+(`cast_of`), and when the picture without its page is not the one beside, nothing is touched. The look that explains clearly more of the lines wins; one that explains few is refused."""
 import collections, functools, math
 
 import numpy as np
@@ -40,6 +40,7 @@ EDGE, ISLE = 3.0, 500                # pixels at 1080: the soft edge and the enc
 DEEP = 0.42                         # a shadow that takes more than this leaves too little to bring back
 SOFT = 45, 20                       # grey levels under white: the ring round a letter that has only a shadow is darker than that, the letter itself is lighter than this
 OWN = 0.7                           # of the captions' height: a line that was read less tall is no caption (fine print has the same letters, small)
+MANY, SURELY, MORE = 0.3, 0.7, 1.3    # the share of the lines in the captions' size that a look has to explain; with so much the other one is not tried; and that wins with so many times more
 TRIED = 6000                        # pixels of a pair of frames on which a shadow is tried, half of them right beside the letters
 HARD, HARDEST = 0.93, 9             # the picture beside a letter has less than this of its light when a second, hard shadow stands there, so many pixels at 1080 far at most
 OFF, MOST = 10, 0.06                # grey levels the picture without its page may be off, and on which share of the pixels round the letters
@@ -560,10 +561,28 @@ def alike(p, at, ink):
 def find(F, V, lines, top, k, cv2, ex):
     """The captions without a plate of a video -> ([Page, ...] ready for lift.Fill, what stays: [(from, to, box)], what is told of them); no pages: `why` says why not"""
     got = _find(F, V, lines, top, k, cv2, ex)
-    if got[0]:
+    why, n = few(got, V, lines, top)
+    if n >= SURELY:
         return got
     soft = _find(F, {**V, 'ring': V['hi'] - SOFT[0], 'white': SOFT[1]}, own(lines), top, k, cv2, ex)
-    return soft if soft[0] else (*got[:2], {**got[2], 'soft': soft[2]})
+    but, m = few(soft, V, lines, top)
+    if not but and (why or m >= MORE * n):
+        return soft
+    return got if not why else ([], got[1], {**{q: v for q, v in got[2].items() if q != 'pages'}, 'why': why, 'soft': {**soft[2], 'why': but}})
+
+
+def few(got, V, lines, top):
+    """-> (why a look is not the captions' one, or None; the share of the lines in the captions' size that it explains). The round buttons of an app that stood on the
+    captions' rows for five seconds are white pieces with a dark ring too: seven of them were the "captions" of a whole video, and its 64 real ones, which have
+    another look, stayed"""
+    pages, _, told = got
+    if not pages:
+        return told['why'], 0
+    fps, X, Y, all_ = V['fps'], V['w'] / 1000, V['h'] / 1000, own(lines)
+    on = lambda l, p: (min(l[1], (p.on[-1] + 1) / fps) - max(l[0], p.on[0] / fps) > 0.3 * (l[1] - l[0])
+                       and p.at[0] < (l[2] + l[3]) / 2 * X < p.at[1] and p.at[2] < (l[4] + l[5]) / 2 * Y - top < p.at[3])
+    told['of'] = round(sum(any(on(l, p) for p in pages) for l in all_) / max(1, len(all_)), 2)
+    return None if told['of'] >= MANY else 'only a few of the captions have this look', told['of']
 
 
 def own(lines):

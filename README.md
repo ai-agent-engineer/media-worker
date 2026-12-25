@@ -464,7 +464,7 @@ words and left the plate, or painted other hands. Such a plate hides nothing: in
   shadow beyond it is taken off by its sum. `lift.bare: {line, shade, pairs, rest, pages, stay, odd}` tells what was found; `plates` is then empty. A coloured box behind the
   spoken word or letters in a colour: `{ok: false}` with `bare.why`. Where nobody has seen the picture under such a caption (a quick move, a short
   shot) it stays whole on its frames and is no row of `done`; `lift.unknown` says how many did.
-- **White letters with only a shadow** (the same file, 2026-12-25; one original in nine): looked for where the first search gives nothing that can be taken off. There a white
+- **White letters with only a shadow** (the same file, 2026-12-25; one original in nine): looked for where the first search explains less than 0.7 of the lines that were read in the captions' size (`bare.of`; the look that explains 1.3 times more wins, one that explains under 0.3 is refused: round buttons of an app on the captions' rows were the "captions" of a whole video once). There a white
   piece counts as a letter when the ring round it is darker than white, on the rows and in the height of what was read; fine print in the same white is left out by its height.
   The shadow, soft all round or hard on one side, is fitted on frames with and without a caption (`cast_of`); a second hard one close to the letters is measured by direction
   and goes with them, as a line does (`hard_of`). `bare.soft: true` says so, `line` = how far that reaches. When neither search helps, `bare.soft` holds what the second found.
@@ -511,6 +511,7 @@ the letters says what is under them.
 - **How:** the head of the file. In every frame the ground is laid from what stands round the words, from coarse to fine; what is off it is a letter, its outline, its
   shadow or its plate and is painted with the ground. What stands mostly outside the words, or only reaches in, is another thing and keeps its bytes. A
   fade is followed only while what stands there is shaped like the title.
+- **Tall letters** (155 px): the part of the frame that is looked at grows with them, so that ground is left round their place. Without it a grey box stood there.
 - **A title that stands still** (five looks at it agree) goes from the same pixels on every frame, so a letter that a coat or a flower comes to touch goes too, and the coat stays
   whole. In a flash of light it is known by its edges, not by its light. A cut told a frame late does not count: the next shot keeps its picture. A price tag that says
   the title's own price is not the title.
