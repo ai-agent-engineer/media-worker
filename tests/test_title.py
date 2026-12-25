@@ -124,6 +124,21 @@ class Letters(unittest.TestCase):
         t.off(30, P)
         self.assertLess(off(P, dark, bx).max(), 8, told)
 
+    def test_letters_that_grow_to_the_last_frame_leave_no_tips_behind(self):
+        """The words of an end card grow all the time: on its last frames they reach further than on any look at them, and the tips of the T and the Z stayed as sparks"""
+        dark, text = np.full((H, W, 3), 22, np.uint8), 'TAKE QUIZ'
+        whole = cv2.putText(dark.copy(), text, (130, 640), cv2.FONT_HERSHEY_DUPLEX, 5.2, (255,) * 3, 34, cv2.LINE_AA)
+        grown = lambda n: cv2.warpAffine(whole, cv2.getRotationMatrix2D((540, 580), 0, 0.8 + 0.2 * n / 89), (W, H), borderValue=(22,) * 3)
+
+        def bx(n):
+            y, x = np.nonzero(grown(n)[:, :, 0] > 60)
+            return x.min(), x.max() + 1, y.min(), y.max() + 1
+        (t,), told = learn(grown, [line(k / 2, k / 2 + 0.5, bx(15 * k + 7), text) for k in range(6)], text, rows=(270, 340))
+        for n in (0, 45, 82, 86, 89):
+            P = planes(grown(n))
+            t.off(n, P)
+            self.assertLess(off(P, dark, bx(n)).max(), 8, (n, told))
+
     def test_a_head_that_looks_in_from_below_stays(self):
         x0, x1, y0, y1 = box()
         head = cv2.circle(BLUR.copy(), (820, y1 + 160), 145, (90, 120, 160), -1)

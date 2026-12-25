@@ -234,7 +234,7 @@ class Lift(unittest.TestCase):
             out = go()
         self.assertEqual([(o['k'], o['format']) for o in out][1], ('lift1', 'json'))
         self.assertEqual(out[1]['lift'], {'ok': False, 'why': 'it failed: TimeoutExpired'})
-        real, answer = subprocess.run, {'lift': {'ok': True, 'pages': 1, 'done': []}, 'lines': {'ok': True, 'n': 1, 'rate': 6.0, 'read': 1, 'lines': []}}
+        real, answer = subprocess.run, {'lift': {'ok': True, 'pages': 1, 'done': [], 'of': 120, 'rate': 30.0}, 'lines': {'ok': True, 'n': 1, 'rate': 6.0, 'read': 1, 'lines': []}}
 
         def run(cmd, **k):
             if os.path.basename(str(cmd[1])) != 'lift.py':
@@ -242,7 +242,7 @@ class Lift(unittest.TestCase):
             seen.update(k['env'], asked=[json.loads(c) for c in cmd[3:-2]])
             with open(cmd[-1], 'w') as f:
                 json.dump(answer, f)
-            if answer['lift']['ok'] or answer['lift'].get('print'):
+            if 'of' in answer['lift']:
                 real(['cp', self.out, cmd[-2]], check=True)
         with mock.patch.dict(os.environ, {'AIRTABLE_TOKEN': 'x', 'FAL_KEY': 'y'}), mock.patch.object(lift, '_packages', return_value='/lib'), \
                 mock.patch.object(lift.subprocess, 'run', side_effect=run):
@@ -252,14 +252,14 @@ class Lift(unittest.TestCase):
             answer['lift'] = {'ok': False, 'why': 'no see-through plate'}
             out = go()
             self.assertEqual((out[1]['lift']['ok'], out[1]['lines']['ok'], out[1]['format']), (False, True, 'json'))
-            answer['lift'] = {'ok': False, 'why': 'no bands', 'print': {'lines': [{'rows': [700, 720]}], 'asked': [{'ok': True}]}}
+            answer['lift'] = {'ok': False, 'why': 'no bands', 'print': {'lines': [{'rows': [700, 720]}], 'asked': [{'ok': True}]}, 'of': 120, 'rate': 30.0}
             body.update(bands=[], print=[{'rows': [700, 720], 'times': [[0, 4]], 'text': 'Prices may vary'}])
             out = go()
             self.assertEqual((out[1]['lift']['print']['asked'], out[1]['format'], seen.pop('asked')), ([{'ok': True}], 'mp4', [[], [[1.0, 2.0]], [{'rows': [700.0, 720.0], 'times': [[0.0, 4.0]], 'text': 'Prices may vary'}], []]), 'fine print alone is reason enough for a file')
             del body['print']
             body['title'] = [{'rows': [160, 230], 'times': [[0, 4]], 'shot': [0, 4.5], 'text': 'Take the quiz'}]
             for ok, fmt in ((True, 'mp4'), (False, 'json')):
-                answer['lift'] = {'ok': False, 'why': 'no bands', **({'print': {'lines': []}} if ok else {}), 'title': {'asked': [{'ok': False}, {'ok': ok}]}}
+                answer['lift'] = {'ok': False, 'why': 'no bands', **({'of': 120, 'rate': 30.0} if ok else {}), 'title': {'asked': [{'ok': False}, {'ok': ok}]}}
                 out = go()
                 self.assertEqual((out[1]['lift']['title']['asked'][1]['ok'], out[1]['format'], seen.pop('asked')),
                                  (ok, fmt, [[], [[1.0, 2.0]], [], [{'rows': [160.0, 230.0], 'times': [[0.0, 4.0]], 'shot': [0.0, 4.5], 'text': 'Take the quiz'}]]), 'and so is a title that went')
