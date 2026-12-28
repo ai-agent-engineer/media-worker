@@ -387,13 +387,13 @@ The caller takes sentences out of a finished video. Two items do its frame work.
   by 4 dB at a join (median of 29) where the fades to silence of the old render left a hole of 23 dB.
 
 ### A lip-sync, before and after the service (`engine/lips.py`, batch items `{lips: "ask", …}` and `{lips: "back", …}`, 2026-12-28)
-A lip-sync service moves the mouth of whoever is in the picture and bills every second, so it gets only the shots where a person speaks on camera, joined, each with
-the voice of the person who speaks in it. **Whose voice that is, the original sound says**, not the new one: the picture was cut to the original, a longer translated
+A lip-sync service moves the mouth of whoever is in the picture and bills every second, so it gets only the shots where a person speaks on camera, **one clip for each
+person** with only that person's voice (`parts`; with two voices in one clip it left a close-up alone that it did well by itself, at the same price). **Whose voice that is, the original sound says**, not the new one: the picture was cut to the original, a longer translated
 sentence runs on over the next face (94 shots of 7 ads marked by eye: right in 92, the other 2 were lines given to the wrong speaker before). With two people in the picture and both
 heard in the shot, both voices go. The caller's scenes are half a second rough: their edges go to the real cuts, cuts inside a scene are found too.
 The clip keeps the original's speech as its own sound: the service finds the mouth by it, and a clip without sound fails.
 On the way back the frames go in **by number, never by time** (one frame less of 1,331 is normal), and the answer says in how many of the frames with a voice the picture
-changed (`moved` of `speech`): close and medium shots 92-93 %, two wide shots nothing. A shot that came back as another picture stays as it was.
+changed (`moved` of `speech`): close and medium shots 92-98 %, wide shots of two people nothing. A shot that came back as another picture stays as it was.
 
 ### Parts of several videos as one (`engine/join.py`, batch item `{join: 1, …}`, 2026-12-25)
 The caller puts the opening of one finished ad in front of another one. Both keep their own frames and their own sound: nothing is drawn or

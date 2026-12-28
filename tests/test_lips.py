@@ -67,7 +67,7 @@ class Lips(unittest.TestCase):
                 'lines': [{'from': a, 'to': b, 'at': at, 'secs': s, 'skip': 0, 'who': w, 'source': U + w + '.wav'} for w, a, b, at, s, _ in LINES], **k}
 
     def back(self, shots, **k):
-        return {'lips': 'back', 'source': U + 'clean.mp4', 'made': U + 'made.mp4', 'voice': U + 'A.wav', 'fps': FPS, 'width': W, 'height': H, 'shots': shots, **k}
+        return {'lips': 'back', 'source': U + 'clean.mp4', 'fps': FPS, 'width': W, 'height': H, 'parts': [{'made': U + 'made.mp4', 'voice': U + 'A.wav', 'shots': shots}], **k}
 
     def go(self, body, name='out'):
         return lips.render_safe(body, self.files, os.path.join(self.d, name))
@@ -76,16 +76,19 @@ class Lips(unittest.TestCase):
         r = self.go(self.ask())
         self.assertEqual(r['lips'].get('shots'), [[0, 40, 'A'], [40, 90, 'B'], [120, 180, 'A+B']], r)
         self.assertEqual((r['lips']['frames'], r['seconds']), (150, 5.0))
-        g = grey(r['path'])
-        self.assertEqual([round(float(g[n, 300:].mean()) / 45 - 50 / 45) for n in (0, 39, 40, 89, 90, 149)], [0, 0, 1, 1, 3, 3])
-        v = lips._pcm(r['voice'])
-        self.assertEqual(len(v), 5 * SR)
+        parts = r['lips']['parts']
+        self.assertEqual([(q['who'], q['shots'], q['frames']) for q in parts], [('A', [[0, 40]], 40), ('B', [[40, 90]], 50), ('A+B', [[120, 180]], 60)])
+        self.assertEqual([(q['who'], name, mime) for q, name, _, mime in r['more']], [(w, *x) for w in ('A', 'B', 'A+B') for x in (('clip', 'video/mp4'), ('voice', 'audio/wav'))])
+        clip, voice = ({q['who']: path for q, name, path, _ in r['more'] if name == x} for x in ('clip', 'voice'))
+        self.assertEqual([[round(float(g[n, 300:].mean()) / 45 - 50 / 45) for n in (0, len(g) - 1)] for g in (grey(clip[w]) for w in ('A', 'B', 'A+B'))], [[0, 0], [1, 1], [3, 3]])
+        v = {w: lips._pcm(x) for w, x in voice.items()}
+        self.assertEqual([round(len(x) / SR * FPS) for x in v.values()], [40, 50, 60])
         # A's first line runs on to 2.0 s, over B's face from 1.33 s: not a sound of it there
-        self.assertGreater(share(v[:int(1.3 * SR)], 440), 0.9)
-        self.assertGreater(share(v[int(1.34 * SR):3 * SR], 660), 0.9)
-        self.assertGreater(share(v[int(3.2 * SR):int(3.8 * SR)], 440), 0.9)
-        self.assertGreater(share(v[int(4.2 * SR):int(4.7 * SR)], 660), 0.9)
-        self.assertGreater(share(lips._pcm(r['path'])[SR:2 * SR], 300), 0.9)            # the clip keeps the original's own sound
+        self.assertGreater(share(v['A'], 440), 0.9)
+        self.assertGreater(share(v['B'], 660), 0.9)
+        self.assertGreater(share(v['A+B'][int(0.2 * SR):int(0.8 * SR)], 440), 0.9)
+        self.assertGreater(share(v['A+B'][int(1.2 * SR):int(1.7 * SR)], 660), 0.9)
+        self.assertGreater(share(lips._pcm(clip['B']), 300), 0.9)            # the clip keeps the original's own sound
 
     def test_one_face_gets_one_voice(self):
         r = self.go(self.ask(scenes=[[3.9, 6, 1]]))
@@ -101,11 +104,12 @@ class Lips(unittest.TestCase):
         self.assertEqual(lips.cuts(d, [[0, 3.9, 1]], FPS), [(0, 40, 1), (40, 90, 1), (90, 120, 1)])
         self.assertEqual(lips.cuts(d, [[1.2, 3.1, 2]], FPS), [(40, 90, 2)])
 
-    def made(self, f):
-        video(self.files[U + 'made.mp4'], f)
+    def made(self, f, name='made'):
+        self.files[U + name + '.mp4'] = os.path.join(self.d, name + '.mp4')
+        video(self.files[U + name + '.mp4'], f)
 
     def test_the_mouths_go_back_by_frame(self):
-        f, shots = frames(lambda n: 90 if n % 2 else 0), [[40, 90, 'B'], [120, 180, 'A']]
+        f, shots = frames(lambda n: 90 if n % 2 else 0), [[40, 90], [120, 180]]
         self.made(np.concatenate([f[40:90], f[120:179]]))       # a frame less than was sent
         r = self.go(self.back(shots))
         self.assertTrue(r['lips']['ok'], r)
@@ -116,27 +120,42 @@ class Lips(unittest.TestCase):
         want[179] = want[178]
         self.assertLess(np.abs(got - want).max(), 8)
 
+    def test_each_person_has_a_clip(self):
+        f, part = frames(lambda n: 90), lambda name, *shots: {'made': U + name + '.mp4', 'voice': U + 'A.wav', 'shots': [list(x) for x in shots]}
+        self.made(np.concatenate([f[0:40], f[120:180]]), 'one')
+        self.made(f[40:90], 'two')
+        r = self.go(self.back([], parts=[part('one', (0, 40), (120, 180)), part('two', (40, 90))]))
+        self.assertEqual((r['lips']['ok'], r['lips'].get('shots'), r['lips'].get('left')), (True, [[0, 40], [40, 90], [120, 180]], []), r)
+        got = grey(r['path'])
+        self.assertLess(np.abs(got[:, 205:220, 130:150].mean((1, 2)) - [110 if n < 90 or n >= 120 else 20 for n in range(180)]).max(), 8)
+        self.assertEqual([round(float(got[n, 300:].mean()) / 45 - 50 / 45) for n in (0, 39, 40, 89, 90, 119, 120, 179)], [0, 0, 1, 1, 2, 2, 3, 3])
+        # one of them came back too short: the other one's shots go in
+        self.made(f[40:70], 'two')
+        r = self.go(self.back([], parts=[part('one', (0, 40), (120, 180)), part('two', (40, 90))]))
+        self.assertEqual((r['lips']['ok'], r['lips'].get('shots'), r['lips'].get('left')), (True, [[0, 40], [120, 180]], [[40, 90]]), r)
+
     def test_another_picture_stays_out(self):
         f = frames(lambda n: 90)
         f[120:180] = 255 - f[120:180]
         self.made(np.concatenate([f[40:90], f[120:180]]))
-        r = self.go(self.back([[40, 90, 'B'], [120, 180, 'A']]))
+        r = self.go(self.back([[40, 90], [120, 180]]))
         self.assertEqual((r['lips']['ok'], r['lips'].get('shots'), r['lips'].get('left')), (True, [[40, 90]], [[120, 180]]), r)
 
     def test_nothing_moved_or_too_short(self):
         self.made(frames()[40:90])
-        self.assertEqual(self.go(self.back([[40, 90, 'B']]))['lips']['why'], 'no mouth moved')
+        self.assertEqual(self.go(self.back([[40, 90]]))['lips']['why'], 'no mouth moved')
         self.made(frames()[40:80])
-        r = self.go(self.back([[40, 90, 'B']]))
+        r = self.go(self.back([[40, 90]]))
         self.assertFalse(r['lips']['ok'])
         self.assertIn('40 frames', r['lips']['why'])
 
     def test_plan(self):
         good = self.ask()
         lips.plan(good)
-        lips.plan(self.back([[0, 5, 'A']]))
+        lips.plan(self.back([[0, 5]]))
         bad = [{**good, 'lips': 'both'}, {**good, 'extra': 1}, {**good, 'lines': []}, {**good, 'scenes': [[2, 1, 1]]}, {**good, 'source': 'file:///etc/passwd'}, {**good, 'width': 271},
-               {**good, 'lines': [{**good['lines'][0], 'who': ''}]}, self.back([[5, 5, 'A']]), self.back([[5, 9, 'A'], [3, 12, 'A']]), self.back([])]
+               {**good, 'lines': [{**good['lines'][0], 'who': ''}]}, self.back([[5, 5]]), self.back([[5, 9], [3, 12]]), self.back([]), self.back([], parts=[]),
+               self.back([], parts=self.back([[0, 5]])['parts'] + self.back([[4, 9]])['parts'])]
         for b in bad:
             with self.assertRaises(Refused):
                 lips.plan(b)
