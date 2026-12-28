@@ -1,6 +1,6 @@
 # media-worker
 
-The FÉMI media engines on GitHub Actions (end card swap, static fixes, playable loc, media jobs: `.github/workflows/`),
+The FÉMI media engines on GitHub Actions (end card swap, static fixes, playable loc, pictures of playables, media jobs: `.github/workflows/`),
 one job per run, started by the caller's automation through the API. The same jobs are ready to run on Modal: `farm/README.md`. Renamed from creo-forge on 2026-12-05 (text-erase-worker
 before 2026-12-03).
 
@@ -123,7 +123,7 @@ come from the same page.
 | `engine/cut.py` | a batch item too: a finished video cut into a shorter one, exact to the frame, its sound joined (below) |
 | `engine/join.py` | a batch item too: parts of several finished videos as one video, exact to the frame, their sound at one loudness (below) |
 | `engine/film.py` | a batch item too, on the farm only: a whole finished video drawn from its render body, in Creatomate's place (below) |
-| `farm/` | the four jobs on machines of their own instead of GitHub's: `farm/README.md` |
+| `farm/` | the five jobs on machines of their own instead of GitHub's: `farm/README.md` |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
 
 ## Layers in the cfg: name them, don't number them
@@ -267,6 +267,16 @@ same block, `worker/loc_job.py` docstring):
   - *page*: the mp4 inline, muted / playsinline / loop, MRAID ready + viewable, a tap → `mraid.open(clickUrl)`; then
     the video smoke test on 5 screens. Stops (`failed`, nothing hosted): no letters in a rect, old letters left in 6+
     frames, words that do not fit, a failed smoke check.
+
+## Pictures of playables (`playable/shot.js`, `worker/shot_job.py`, workflow `shot.yml`)
+A Drive html file has no thumbnail, so a playable showed as an empty box wherever creatives are shown by their picture (2026-12-28). A run takes up to 40
+record ids, opens each record's html in Chrome (405 × 720 at 2×, an MRAID stub) and writes the first screen, 3 s after the load, into the record's Preview.
+- **Three steps, three processes:** `read` (records, files), `draw` (the browser: no key in its environment, no network), `write` (hosting, records). A
+  playable is somebody's code; it runs where there is nothing to take.
+- **Only a missing picture is written:** the record is finished, its Preview is empty or named after an earlier file (`<number>_drv_<file id>.jpg`), and it
+  is read once more before the write. A picture without that mark stays.
+- **Not a picture:** a page of one flat colour is looked at four times, 3 s apart, then given up (`FLAT`: 12 kB against 75 kB of the plainest of 84 real ones).
+- **Time:** 84 playables in 49 s on 4 cores, six at a time.
 
 ## Audio mix off Creatomate's queue (`engine/audiomix.py`, `worker/media_job.py`, workflow `media.yml`)
 Creatomate renders one file at a time for the whole account, so the caller's audio-only renders (the fitted dub's mix of
@@ -556,6 +566,7 @@ CREATOMATE_API_KEY=… python3 worker/run_job.py --spec spec.json --work /tmp/er
 python3 engine/endcard.py swap SRC.mp4 CARD.mp4 OUT.mp4 SHEET.jpg              # end-card swap, local files
 python3 engine/vidloc.py PLAN.json SRC.mp4 /tmp/loc                              # end-card video localized (+ ffmpeg)
 python3 worker/loc_job.py --spec job.json --work /tmp/loc                         # a loc stage, local files (+ node, playwright)
+node playable/shot.js in.html out.jpg                                               # the picture of a playable (+ playwright)
 python3 worker/media_job.py --body BODY.json --work /tmp/media --out /tmp/mix.wav  # an audio mix (downloads its sources)
 python3 worker/media_job.py --body JOB.json --files MAP.json --work /tmp/media      # a batch {kind: batch, items}, local files
 python3 worker/media_job.py --body JOB.json --answer ANSWER.json --work /tmp/media  # a job without a record, as the farm's second door runs it: hosts its files (FAL_KEY)

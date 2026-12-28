@@ -264,7 +264,7 @@ importlib.import_module(worker)
                 r = subprocess.run([sys.executable, '-c', self.BARE, os.path.abspath(ROOT), worker[1], *have], capture_output=True, text=True)
                 self.assertEqual((r.returncode, r.stderr.strip()[-300:]), (0, ''))
             seen.append((worker[1], have))
-        self.assertEqual(seen, [('endcard_job', ['numpy']), ('loc_job', ['numpy', 'cv2', 'PIL']), ('media_job', ['numpy']), ('static_job', ['numpy', 'cv2', 'PIL'])])
+        self.assertEqual(seen, [('endcard_job', ['numpy']), ('loc_job', ['numpy', 'cv2', 'PIL']), ('media_job', ['numpy']), ('shot_job', []), ('static_job', ['numpy', 'cv2', 'PIL'])])
 
 
 if __name__ == '__main__':
