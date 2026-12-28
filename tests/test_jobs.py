@@ -207,7 +207,7 @@ class Media(unittest.TestCase):
         """The kind is told by a body's own key: an «ask» of lips has `lines` too and went to engine/lines.py, which refused the whole job (2026-12-28)."""
         u, base = 'https://a.fal.media/x', {'fps': 30, 'width': 1080, 'height': 1920}
         ask = {**base, 'lips': 'ask', 'source': u, 'speech': u, 'scenes': [[0, 1, 1]], 'lines': [{'from': 0, 'to': 1, 'at': 0, 'secs': 1, 'skip': 0, 'who': 'A', 'source': u}]}
-        back = {**base, 'lips': 'back', 'source': u, 'made': 'https://files2.heygen.ai/x?Expires=1', 'voice': u, 'shots': [[0, 30, 'A']]}
+        back = {**base, 'lips': 'back', 'source': u, 'parts': [{'made': 'https://files2.heygen.ai/x?Expires=1', 'voice': u, 'shots': [[0, 30]]}]}
         self.assertEqual([k for _, k, _ in media_job.batch_plan({'items': [{'k': 1, 'body': ask}, {'k': 2, 'body': back}]})], ['lips', 'lips'])
 
 

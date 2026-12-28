@@ -46,7 +46,7 @@ The worker answers in the same object (the other keys of the field and of the jo
                     a lift item adds lift: {ok, pages, frames, plates, done, print?, title?, …} and lines as above; its out is a video only when lift.ok,
                     lift.print.lines has some or a title of lift.title.asked is ok
                     a level item adds level: {ok, changed, from, to, peak, gain}; its out is a video only when changed is true
-                    a lips item adds lips: ask {ok, shots, frames, voice: a second file}, back {ok, shots, speech, moved, left}
+                    a lips item adds lips: ask {ok, shots, frames, parts: [{who, shots, frames, clip, voice}], both files}, back {ok, shots, speech, moved, left}
                     a tiles item adds tiles: {ok, n, rows, sound?}, a cut item cut: {ok, frames, joins, worst, of, level?}, a join item join: {ok, frames,
                     parts, worst, level?}, a film item film: {ok, frames, worst, parts, secs, like?}: ok false → its out is that JSON
            refused  a body asks for something the engines do not do as Creatomate does: why (the caller renders it there);
@@ -365,12 +365,13 @@ def run_batch(job, rec, a, W, res):
 
         def up(m):
             k, path, mime, *more = m
-            return host(path, f'{a.job}-{a.key}-{str(k).replace("-", "m")}{"" if more else "-voice" if mime == "audio/wav" else "-cards"}-{run}{os.path.splitext(path)[1]}', mime)
+            return host(path, f'{a.job}-{a.key}-{str(k).replace("-", "m")}{"" if more else "-cards"}-{run}{os.path.splitext(path)[1]}', mime)
     else:
         def up(m):
             return m[1]
-    # a second file, its link in the item's own numbers: `cards` of a lift when words on an end card went, `voice` of lips
-    two = [(r['lift'], 'cards', (k, r['cards'], mime)) for k, _, mime, r in made if r.get('cards')] + [(r['lips'], 'voice', (k, r['voice'], 'audio/wav')) for k, _, _, r in made if r.get('voice')]
+    # a second file, its link in the item's own numbers: `cards` of a lift when words on an end card went; more than one: `clip` and `voice` of every part of lips
+    two = [(r['lift'], 'cards', (k, r['cards'], mime)) for k, _, mime, r in made if r.get('cards')]
+    two += [(q, name, (f'{k}{name}{j}', path, m, 'more')) for k, _, _, r in made for j, (q, name, path, m) in enumerate(r.get('more') or [])]
     both = [x for *_, x in two]
     with concurrent.futures.ThreadPoolExecutor(6) as ex:
         urls = list(ex.map(up, [*made, *both]))

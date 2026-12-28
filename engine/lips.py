@@ -12,14 +12,15 @@ source: the video without its texts; speech: the original with its sound (the se
 scenes: the caller's own idea of the scenes where a person speaks on camera, in seconds (within half a second), and how many people are in them. The real cuts are found here,
     those inside a scene too. lines: from / to = when the line was said in the original, at / secs = when the new one is said,
     source = its sound file, played from `skip` on.
-The answer's `lips`: {ok: true, shots: [[first frame, frame after the last, "A"], ...], frames, voice}; the item's file = the clip, voice = the sound that goes with it.
-    {ok: false, why} when there is nothing to send. Then the item's file is that JSON.
+The answer's `lips`: {ok: true, shots: [[first frame, frame after the last, "A"], ...], frames, parts: [{who, shots: [[a, b], ...], frames, clip, voice}, ...]}: one clip for each
+    person, voice = the sound that goes with it. With two voices in one clip the service left a close-up alone that it did well in a clip of that person only, for the same money
+    (17 shots of one ad, 2026-12-28). {ok: false, why} when there is nothing to send. Then the item's file is that JSON.
 
-    back = {"lips": "back", "source": URL, "made": URL, "voice": URL, "fps": 30, "width": 1080, "height": 1920, "shots": [[a, b, "A"], ...]}
-made: what the service gave back for the clip. Its frames go into the video by their number, never by time: it may give a frame or two less (the last one is held).
+    back = {"lips": "back", "source": URL, "fps": 30, "width": 1080, "height": 1920, "parts": [{"made": URL, "voice": URL, "shots": [[a, b], ...]}, ...]}
+made: what the service gave back for the clip of a part. Its frames go into the video by their number, never by time: it may give a frame or two less (the last one is held).
 The answer's `lips`: {ok: true, shots: [[a, b], ...] of the ones put back, speech, moved, left: [...]}; the item's file = the whole video, without sound. moved of speech = in how many of
     the frames with a voice the picture changed at all: the service leaves a mouth alone when a face is small or turned away. A shot whose picture is another one than was sent
-    (`left`: a shift, a jump) stays as it was. {ok: false, why} when the file is not what was asked for, or nothing changed: the caller goes on without."""
+    (`left`: a shift, a jump, a clip that is not as long as asked) stays as it was. {ok: false, why} when nothing changed: the caller goes on without."""
 import json, os, subprocess
 
 import numpy as np
@@ -53,7 +54,7 @@ def _who(x, what):
 def plan(body):
     """Check a lips body; raises Refused."""
     step = body.get('lips')
-    keys = {'ask': {'lips', 'source', 'speech', 'fps', 'width', 'height', 'scenes', 'lines'}, 'back': {'lips', 'source', 'made', 'voice', 'fps', 'width', 'height', 'shots'}}
+    keys = {'ask': {'lips', 'source', 'speech', 'fps', 'width', 'height', 'scenes', 'lines'}, 'back': {'lips', 'source', 'fps', 'width', 'height', 'parts'}}
     if not isinstance(step, str) or step not in keys or set(body) != keys[step]:
         raise Refused('lips: ask or back with its own keys expected')
     p = {'step': step, 'fps': whole(body['fps'], 10, 60, 'fps'), 'w': whole(body['width'], 16, 2160, 'width'), 'h': whole(body['height'], 16, 3840, 'height'),
@@ -61,7 +62,7 @@ def plan(body):
     if p['w'] % 2 or p['h'] % 2:
         raise Refused('width and height must be even')
     if step == 'back':
-        p.update(made=https(body['made']), voice=https(body['voice']), shots=_shots(body['shots']))
+        p['parts'] = _parts(body['parts'])
         return p
     p['speech'] = https(body['speech'])
     if not isinstance(body['scenes'], list) or not 1 <= len(body['scenes']) <= MAX_SCENES:
@@ -84,23 +85,32 @@ def plan(body):
     return p
 
 
-def _shots(v):
-    if not isinstance(v, list) or not 1 <= len(v) <= 400:
-        raise Refused('shots: 1-400 expected')
-    out, last = [], 0
-    for k, s in enumerate(v):
-        if not isinstance(s, list) or len(s) != 3:
-            raise Refused(f'shot {k}: [first, after, who] expected')
-        a, b = whole(s[0], last, 10 ** 6, f'shot {k} first'), whole(s[1], 1, 10 ** 6, f'shot {k} after')
-        if b <= a:
-            raise Refused(f'shot {k} is empty')
-        out.append((a, b, _who(s[2], f'shot {k} who')))
-        last = b
+def _parts(v):
+    if not isinstance(v, list) or not 1 <= len(v) <= 40:
+        raise Refused('parts: 1-40 expected')
+    out, taken = [], []
+    for i, q in enumerate(v):
+        if not isinstance(q, dict) or set(q) != {'made', 'voice', 'shots'} or not isinstance(q['shots'], list) or not 1 <= len(q['shots']) <= 400:
+            raise Refused(f'part {i}: made, voice and 1-400 shots expected')
+        shots, last = [], 0
+        for k, s in enumerate(q['shots']):
+            if not isinstance(s, list) or len(s) != 2:
+                raise Refused(f'part {i} shot {k}: [first, after] expected')
+            a, b = whole(s[0], last, 10 ** 6, f'part {i} shot {k} first'), whole(s[1], 1, 10 ** 6, f'part {i} shot {k} after')
+            if b <= a:
+                raise Refused(f'part {i} shot {k} is empty')
+            shots.append((a, b))
+            last = b
+        taken += shots
+        out.append({'made': https(q['made']), 'voice': https(q['voice']), 'shots': shots})
+    taken.sort()
+    if any(x[1] > y[0] for x, y in zip(taken, taken[1:])):
+        raise Refused('two parts have the same frames')
     return out
 
 
 def sources(body):
-    return [body['source'], body['speech'], *(l['source'] for l in body['lines'])] if body['lips'] == 'ask' else [body['source'], body['made'], body['voice']]
+    return [body['source'], body['speech'], *(l['source'] for l in body['lines'])] if body['lips'] == 'ask' else [body['source'], *(q[x] for q in body['parts'] for x in ('made', 'voice'))]
 
 
 def cuts(diff, scenes, fps):
@@ -204,20 +214,26 @@ def ask(p, files, base):
     if not len(was):
         raise Refused('the original has no sound')
     was = np.r_[was, np.zeros(max(0, at(n) - len(was)), np.float32)]
-    src = np.concatenate([was[at(a):at(a) + at(b) - at(a)] for a, b, *_ in send])
-    new = np.concatenate([np.clip(sum(own[w][at(a):at(b)] for w in who), -1, 1) for a, b, _, who in send])
-    snd, voice = base + '.src.wav', base + '.voice.wav'
-    cut.wav(np.repeat(src[:, None], 2, 1), snd)
-    cut.wav(np.repeat(new[:, None], 2, 1), base + '.new.wav')
-    subprocess.run([*QUIET, '-y', '-f', 'wav', '-i', base + '.new.wav', '-ac', '1', '-c:a', 'pcm_s16le', voice], check=True, timeout=120, env=ENV)
-    want = [grid[f] for a, b, *_ in send for f in range(a, b)]
-    out, read, why = cut.write([(path, fmt, cut.look(v, st, p['w'], p['h']), want)], snd, p['w'], p['h'], fps, cut.colours(st), base)
-    for f in (snd, base + '.new.wav'):
-        os.remove(f)
-    if why:
-        return _answer({'ok': False, 'why': why}, base)
-    return {'lips': {'ok': True, 'shots': [[a, b, who] for a, b, who, _ in send], 'frames': read['frames'], 'worst': read['worst']}, 'voice': voice, 'mime': 'video/mp4', 'format': 'mp4',
-            'width': p['w'], 'height': p['h'], 'seconds': round(frames / fps, 3), 'bytes': os.path.getsize(out), 'path': out}
+    parts, more, worst, secs = [], [], 0.0, frames / fps
+    for i, who in enumerate(dict.fromkeys(w for _, _, w, _ in send)):
+        mine, b0 = [x for x in send if x[2] == who], f'{base}.{i}'
+        src = np.concatenate([was[at(a):at(a) + at(b) - at(a)] for a, b, *_ in mine])
+        new = np.concatenate([np.clip(sum(own[w][at(a):at(b)] for w in both), -1, 1) for a, b, _, both in mine])
+        snd, voice = b0 + '.src.wav', b0 + '.voice.wav'
+        cut.wav(np.repeat(src[:, None], 2, 1), snd)
+        cut.wav(np.repeat(new[:, None], 2, 1), b0 + '.new.wav')
+        subprocess.run([*QUIET, '-y', '-f', 'wav', '-i', b0 + '.new.wav', '-ac', '1', '-c:a', 'pcm_s16le', voice], check=True, timeout=120, env=ENV)
+        want = [grid[f] for a, b, *_ in mine for f in range(a, b)]
+        clip, read, why = cut.write([(path, fmt, cut.look(v, st, p['w'], p['h']), want)], snd, p['w'], p['h'], fps, cut.colours(st), b0)
+        for f in (snd, b0 + '.new.wav'):
+            os.remove(f)
+        if why:
+            return _answer({'ok': False, 'why': why}, base)
+        parts.append({'who': who, 'shots': [[a, b] for a, b, *_ in mine], 'frames': read['frames']})
+        more += [(parts[-1], 'clip', clip, 'video/mp4'), (parts[-1], 'voice', voice, 'audio/wav')]
+        worst = max(worst, read['worst'])
+    c = {'ok': True, 'shots': [[a, b, who] for a, b, who, _ in send], 'frames': frames, 'worst': worst, 'parts': parts}
+    return {**_answer({**c, 'parts': [dict(q) for q in parts]}, base), 'lips': c, 'more': more, 'seconds': round(secs, 3)}
 
 
 def spoken(voice, n, fps):
@@ -234,44 +250,58 @@ def _look(path, fmt, vf=''):
         yield np.frombuffer(b, np.uint8).reshape(h, w)
 
 
+class Reader:
+    """The frames of a video by their number, which only goes up."""
+    def __init__(self, frames):
+        self.frames, self.i, self.x = frames, -1, None
+
+    def at(self, i):
+        while self.i < i:
+            self.x = next(self.frames)
+            self.i += 1
+        return self.x
+
+
 def back(p, files, base):
     path, fmt, v, st = cut.open_video(files, p['source'])
-    made, mfmt, mv, mst = cut.open_video(files, p['made'])
     fps, w, h = p['fps'], p['w'], p['h']
-    ts, mts = cut.times(path, fmt), cut.times(made, mfmt)
-    n, asked = cut.length(ts, fps), sum(b - a for a, b, _ in p['shots'])
-    if p['shots'][-1][1] > n:
+    ts = cut.times(path, fmt)
+    n = cut.length(ts, fps)
+    if max(q['shots'][-1][1] for q in p['parts']) > n:
         raise Refused('a shot ends after the video')
-    rate = (len(mts) - 1) / (mts[-1] - mts[0]) if len(mts) > 1 and mts[-1] > mts[0] else 0
-    if not asked - 4 <= len(mts) <= asked + 4 or abs(rate - fps) > 0.2 or abs(mv['width'] / mv['height'] - w / h) > 0.02:
-        return _answer({'ok': False, 'why': f'the service gave {len(mts)} frames at {rate:.1f} a second for {asked} at {fps}, {mv["width"]} x {mv["height"]}'}, base)
-    where = {}                                              # frame of the video -> frame of the clip
-    for a, b, _ in p['shots']:
-        for f in range(a, b):
-            where[f] = min(len(where), len(mts) - 1)
-    # 1. what changed, seen small
-    said, moved, off = spoken(files[p['voice']], asked, fps), np.zeros(asked, bool), np.zeros(asked)
     grid = [cut.frame_at(ts, f, fps) for f in range(n)]
-    order = [f for a, b, _ in p['shots'] for f in range(a, b)]
-    A, B, i, j, y = _look(path, fmt), _look(made, mfmt), -1, -1, None
-    for k, f in enumerate(order):
-        while i < grid[f]:
-            x = next(A)
-            i += 1
-        while j < where[f]:
-            y = next(B)
-            j += 1
-        d = np.abs(x.astype(np.int16) - y).reshape(GRID[1] // 8, 8, -1, 8).mean((1, 3))
-        moved[k], off[k] = (d > MOVED).any(), d.mean()
-    A.close()
-    B.close()
-    put, left, k = [], [], 0
-    for a, b, _ in p['shots']:
-        (put if float(np.median(off[k:k + b - a])) < ALIEN else left).append([a, b])
-        k += b - a
-    good = np.concatenate([np.full(b - a, [a, b] in put) for a, b, _ in p['shots']])
-    c = {'speech': int(said.sum()), 'moved': int((said & moved & good).sum()), 'left': left}
-    if not put or not c['moved']:
+    where, said, clips, left, why = {}, {}, {}, [], []      # where: frame of the video -> (part, frame of its clip)
+    for i, q in enumerate(p['parts']):
+        made, mfmt, mv, mst = cut.open_video(files, q['made'])
+        mts, asked = cut.times(made, mfmt), sum(b - a for a, b in q['shots'])
+        rate = (len(mts) - 1) / (mts[-1] - mts[0]) if len(mts) > 1 and mts[-1] > mts[0] else 0
+        if not asked - 4 <= len(mts) <= asked + 4 or abs(rate - fps) > 0.2 or abs(mv['width'] / mv['height'] - w / h) > 0.02:
+            left += [list(x) for x in q['shots']]
+            why.append(f'the service gave {len(mts)} frames at {rate:.1f} a second for {asked} at {fps}, {mv["width"]} x {mv["height"]}')
+            continue
+        clips[i], talk = (made, mfmt, mv, mst), spoken(files[q['voice']], asked, fps)
+        for k, f in enumerate(f for a, b in q['shots'] for f in range(a, b)):
+            where[f], said[f] = (i, min(k, len(mts) - 1)), bool(talk[k])
+    if not clips:
+        return _answer({'ok': False, 'why': why[0]}, base)
+    shots = sorted(x for i in clips for x in p['parts'][i]['shots'])
+    # 1. what changed, seen small
+    A, B = Reader(_look(path, fmt)), {i: Reader(_look(c[0], c[1])) for i, c in clips.items()}
+    moved, put = 0, []
+    for a, b in shots:
+        off, m = [], 0
+        for f in range(a, b):
+            i, k = where[f]
+            d = np.abs(A.at(grid[f]).astype(np.int16) - B[i].at(k)).reshape(GRID[1] // 8, 8, -1, 8).mean((1, 3))
+            off.append(d.mean())
+            m += said[f] and bool((d > MOVED).any())
+        same = float(np.median(off)) < ALIEN
+        (put if same else left).append([a, b])
+        moved += m if same else 0
+    for x in (A, *B.values()):
+        x.frames.close()
+    c = {'speech': sum(said.values()), 'moved': moved, 'left': sorted(left)}
+    if not put or not moved:
         return _answer({'ok': False, 'why': 'no mouth moved' if put else 'the service gave another picture', **c}, base)
     # 2. the video with those shots in it
     out, small = base + '.mp4', base + '.gray'
@@ -281,25 +311,19 @@ def back(p, files, base):
                             '-preset', 'fast', '-crf', '15', '-maxrate', str(cut.TOP), '-bufsize', str(cut.TOP), '-pix_fmt', 'yuv420p', *tags, '-movflags', '+faststart',
                             '-f', 'mp4', out, '-map', '0:v', '-vf', grey, '-f', 'rawvideo', small], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV)
     size, mine = w * h * 3 // 2, {f for a, b in put for f in range(a, b)}
-    A, B = cut.decode(path, fmt, cut.look(v, st, w, h), size), cut.decode(made, mfmt, cut.look(mv, mst, w, h), size)
-    i, j, x, y = -1, -1, None, None
+    A = Reader(cut.decode(path, fmt, cut.look(v, st, w, h), size))
+    B = {i: Reader(cut.decode(m, mf, cut.look(mv, mst, w, h), size)) for i, (m, mf, mv, mst) in clips.items() if any(where[f][0] == i for f in mine)}
     try:
         for f in range(n):
-            while i < grid[f]:
-                x = next(A)
-                i += 1
-            if f in mine:
-                while j < where[f]:
-                    y = next(B)
-                    j += 1
-            enc.stdin.write(y if f in mine else x)
+            x = A.at(grid[f])
+            enc.stdin.write(B[where[f][0]].at(where[f][1]) if f in mine else x)
         enc.stdin.close()
     except (BrokenPipeError, StopIteration):
         enc.stdin.close()
         raise RuntimeError('the video could not be written') from None
     finally:
-        A.close()
-        B.close()
+        for x in (A, *B.values()):
+            x.frames.close()
     if enc.wait(timeout=600):
         raise RuntimeError('ffmpeg could not write the video')
     got, asked_, worst = 0, np.fromfile(small, np.uint8).reshape(-1, gsize).astype(np.int16), 0.0
@@ -321,7 +345,7 @@ def _answer(c, base):
 
 
 def render_safe(body, files, base):
-    """For a batch: an error here is this item's own answer, never the end of the batch. -> the numbers the job reports + `path` (and `voice`, a second file)"""
+    """For a batch: an error here is this item's own answer, never the end of the batch. -> the numbers the job reports + `path` (and `more`: (the dict that names it, its key, path, mime) of every further file)"""
     try:
         p = plan(body)
         return (ask if p['step'] == 'ask' else back)(p, files, base)
