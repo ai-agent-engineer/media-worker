@@ -203,6 +203,13 @@ class Media(unittest.TestCase):
                          ('https://files.example/job-alone-a-fc-7.png', 'https://files.example/job-alone-a-cards-fc-7.png', ['job-alone-a-fc-7.png', 'job-alone-a-cards-fc-7.png']))
         self.assertEqual([one({**job, 'items': []})[0][k] for k in ('state', 'why')], ['refused', f'a batch needs 1-{media_job.MAX_ITEMS} items'])
 
+    def test_each_body_goes_to_its_own_engine(self):
+        """The kind is told by a body's own key: an «ask» of lips has `lines` too and went to engine/lines.py, which refused the whole job (2026-12-28)."""
+        u, base = 'https://a.fal.media/x', {'fps': 30, 'width': 1080, 'height': 1920}
+        ask = {**base, 'lips': 'ask', 'source': u, 'speech': u, 'scenes': [[0, 1, 1]], 'lines': [{'from': 0, 'to': 1, 'at': 0, 'secs': 1, 'skip': 0, 'who': 'A', 'source': u}]}
+        back = {**base, 'lips': 'back', 'source': u, 'made': 'https://files2.heygen.ai/x?Expires=1', 'voice': u, 'shots': [[0, 30, 'A']]}
+        self.assertEqual([k for _, k, _ in media_job.batch_plan({'items': [{'k': 1, 'body': ask}, {'k': 2, 'body': back}]})], ['lips', 'lips'])
+
 
 class Loc(unittest.TestCase):
     JOB = {'v': 1, 'stage': 'test', 'src': 'https://files.example/a.html', 'out': 'https://files.example/b.html', 'mechanic': 'duel', 'onDone': {'Status': 'Queued'}}

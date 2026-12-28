@@ -227,12 +227,12 @@ def batch_plan(job):
             elif lift.is_lift(body):
                 lift.plan(body)
                 out.append((k, 'lift', body))
+            elif lips.is_lips(body):             # before lines: an «ask» has its own `lines`
+                lips.plan(body)
+                out.append((k, 'lips', body))
             elif lines.is_lines(body):
                 lines.plan(body)
                 out.append((k, 'lines', body))
-            elif lips.is_lips(body):
-                lips.plan(body)
-                out.append((k, 'lips', body))
             elif cut.is_cut(body):               # before level: a cut may ask for its sound at one loudness
                 cut.plan(body)
                 out.append((k, 'cut', body))
