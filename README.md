@@ -9,6 +9,11 @@ dropped its erase route. The engine code stays (other jobs share its helpers, an
 
 Erases burned-in text from a video **without generated pixels** and lays a new text layer on top.
 
+## Sender icons
+`icons/*.png` (512 × 512, square, no rounded corners) are the pictures of the bot's cards in Slack. Slack reads them without a
+login from `https://raw.githubusercontent.com/ai-agent-engineer/media-worker/main/icons/<name>.png`. Never rename or delete one a
+card uses. Two older icons stood on shared Drive files; the files were gone by 2026-12-28 and nobody noticed.
+
 ## The math (one frame)
 1. **Mask per letter, only inside known text zones** (times + rects): light letters = morphological top-hat
    `I − open(I, k)` > thr and `I` > lmin; dark letters = black-hat > thr; kernel k wider than the stroke; dilate by
