@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run one media job of the caller's recipe off Creatomate's queue (engine/audiomix.py, engine/stills.py) or one it cannot do
-at all (engine/heal.py, engine/gaps.py, engine/sweep.py, engine/lines.py, engine/lift.py, engine/level.py, engine/tiles.py, engine/cut.py, engine/join.py),
+at all (engine/heal.py, engine/gaps.py, engine/sweep.py, engine/lines.py, engine/lift.py, engine/level.py, engine/tiles.py, engine/cut.py, engine/join.py, engine/lips.py),
 or a finished video in Creatomate's place (engine/film.py, on the farm only), hosted files back on the record.
 
 Job-record mode (GitHub Actions, .github/workflows/media.yml):
@@ -28,6 +28,8 @@ The job is one key of a long-text JSON field (the caller's Lab Requests › Opti
      drawn from one pass over each video)
      or cut body ({cut: 1, source, fps, width, height, video, audio, level?} → the video cut shorter, engine/cut.py, 2026-12-24)
      or join body ({join: 1, fps, width, height, parts, level?} → parts of several videos as one, engine/join.py, 2026-12-25)
+     or lips body ({lips: ask, …} → the shots where somebody speaks, joined, and one voice for each; {lips: back, …} → the shots a lip-sync service made put into the
+     video, engine/lips.py, 2026-12-28)
      or film body ({film: 1, …a Creatomate video body…, against?} → that video, engine/film.py, 2026-12-25: refused on a machine without its drawing packages);
      k = the caller's own id of the item (a number or a short word, unique in the batch); the sources are downloaded once.
      Any body may come as {packed: base64 of the raw deflate of its JSON} (2026-12-25): the field holds 100k and every look at the job reads it whole.
@@ -44,6 +46,7 @@ The worker answers in the same object (the other keys of the field and of the jo
                     a lift item adds lift: {ok, pages, frames, plates, done, print?, title?, …} and lines as above; its out is a video only when lift.ok,
                     lift.print.lines has some or a title of lift.title.asked is ok
                     a level item adds level: {ok, changed, from, to, peak, gain}; its out is a video only when changed is true
+                    a lips item adds lips: ask {ok, shots, frames, voice: a second file}, back {ok, shots, speech, moved, left}
                     a tiles item adds tiles: {ok, n, rows, sound?}, a cut item cut: {ok, frames, joins, worst, of, level?}, a join item join: {ok, frames,
                     parts, worst, level?}, a film item film: {ok, frames, worst, parts, secs, like?}: ok false → its out is that JSON
            refused  a body asks for something the engines do not do as Creatomate does: why (the caller renders it there);
@@ -74,6 +77,7 @@ import join                                       # noqa: E402
 import level                                      # noqa: E402
 import lift                                       # noqa: E402
 import lines                                      # noqa: E402
+import lips                                       # noqa: E402
 import stills                                     # noqa: E402
 import tiles                                      # noqa: E402
 import run_job                                    # noqa: E402
@@ -87,8 +91,8 @@ RUN_KEYS = ('state', 'run', 'at', 'secs', 'step', 'error', 'why', 'out', 'ran', 
 KINDS = ('mix', 'batch')
 MAX_ITEMS = 120  # 40 until 2026-12-23, 60 until 2026-12-24: 40 stills take 33-57 s of the caller's 8 min, the 55 grids of a 70 s video about as long
 # sources come from the caller's own providers only (fal storage, Creatomate's output bucket, WaveSpeed's media CDN, where the
-# recipe's clean copies live, Foreplay's store of ads): a job record somebody edited by hand cannot make the runner fetch anything else
-HOSTS = re.compile(r'(?:[a-z0-9-]+\.)*(?:fal\.media|fal\.ai|backblazeb2\.com)|d2h7xmz5gqybh9\.cloudfront\.net|r2\.foreplay\.co')
+# recipe's clean copies live, Foreplay's store of ads, HeyGen's results): a job record somebody edited by hand cannot make the runner fetch anything else
+HOSTS = re.compile(r'(?:[a-z0-9-]+\.)*(?:fal\.media|fal\.ai|backblazeb2\.com)|d2h7xmz5gqybh9\.cloudfront\.net|r2\.foreplay\.co|(?:files|resource)\d*\.heygen\.(?:ai|com)')
 MAX_FILE = 200 << 20
 MAX_BODY = 4 << 20                    # characters of a packed body
 CLEAN = {k: v for k, v in os.environ.items() if k not in ('AIRTABLE_TOKEN', 'FAL_KEY', 'GITHUB_TOKEN')}
@@ -195,7 +199,7 @@ def unpacked(body, n):
 
 
 def batch_plan(job):
-    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'lines' | 'lift' | 'cut' | 'join' | 'film' | 'tiles' | 'level' | 'grid' | 'mix', body)]. Raises Refused."""
+    """Check every item of a batch job before anything is downloaded: [(k, 'still' | 'heal' | 'gaps' | 'sweep' | 'lines' | 'lift' | 'lips' | 'cut' | 'join' | 'film' | 'tiles' | 'level' | 'grid' | 'mix', body)]. Raises Refused."""
     items = job.get('items')
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         raise audiomix.Refused(f'a batch needs 1-{MAX_ITEMS} items')
@@ -226,6 +230,9 @@ def batch_plan(job):
             elif lines.is_lines(body):
                 lines.plan(body)
                 out.append((k, 'lines', body))
+            elif lips.is_lips(body):
+                lips.plan(body)
+                out.append((k, 'lips', body))
             elif cut.is_cut(body):               # before level: a cut may ask for its sound at one loudness
                 cut.plan(body)
                 out.append((k, 'cut', body))
@@ -257,7 +264,7 @@ def batch_plan(job):
 
 def run_batch(job, rec, a, W, res):
     plans = batch_plan(job)               # refuse before downloading anything
-    links = lambda kind, b: ([b['source']] if kind in ('heal', 'gaps', 'lines', 'lift', 'cut', 'tiles', 'level') else sweep.sources(b) if kind == 'sweep'
+    links = lambda kind, b: ([b['source']] if kind in ('heal', 'gaps', 'lines', 'lift', 'cut', 'tiles', 'level') else sweep.sources(b) if kind == 'sweep' else lips.sources(b) if kind == 'lips'
                              else join.sources(b) if kind == 'join' else film.sources(b) if kind == 'film' else b['src'] if kind == 'grid' else [e['source'] for e in b['elements']])
     srcs = list(dict.fromkeys(u for _, kind, b in plans for u in links(kind, b)))
     step(f'download {len(srcs)} sources')
@@ -319,6 +326,11 @@ def run_batch(job, rec, a, W, res):
             r = cut.render_safe(body, files, os.path.join(W, f'item{n}'))
             path, mime = r['path'], r['mime']
             say(f'cut {"ok" if r["cut"]["ok"] else "not made"}, {r["cut"].get("frames") or 0} frames, {time.time() - t2:.0f} s')
+        elif kind == 'lips':
+            t2 = time.time()
+            r = lips.render_safe(body, files, os.path.join(W, f'item{n}'))
+            path, mime = r['path'], r['mime']
+            say(f'lips {"ok" if r["lips"]["ok"] else "not made"}, {len(r["lips"].get("shots") or [])} shots, {time.time() - t2:.0f} s')
         elif kind == 'join':
             t2 = time.time()
             r = join.render_safe(body, files, os.path.join(W, f'item{n}'))
@@ -353,17 +365,18 @@ def run_batch(job, rec, a, W, res):
 
         def up(m):
             k, path, mime, *more = m
-            return host(path, f'{a.job}-{a.key}-{str(k).replace("-", "m")}{"" if more else "-cards"}-{run}{os.path.splitext(path)[1]}', mime)
+            return host(path, f'{a.job}-{a.key}-{str(k).replace("-", "m")}{"" if more else "-voice" if mime == "audio/wav" else "-cards"}-{run}{os.path.splitext(path)[1]}', mime)
     else:
         def up(m):
             return m[1]
-    # a lift has a second file when words on an end card went: its link is `cards` in the lift's own numbers
-    both = [(k, r['cards'], mime) for k, _, mime, r in made if r.get('cards')]
+    # a second file, its link in the item's own numbers: `cards` of a lift when words on an end card went, `voice` of lips
+    two = [(r['lift'], 'cards', (k, r['cards'], mime)) for k, _, mime, r in made if r.get('cards')] + [(r['lips'], 'voice', (k, r['voice'], 'audio/wav')) for k, _, _, r in made if r.get('voice')]
+    both = [x for *_, x in two]
     with concurrent.futures.ThreadPoolExecutor(6) as ex:
         urls = list(ex.map(up, [*made, *both]))
-    for (k, *_), u in zip(both, urls[len(made):]):
-        next(r for q, _, _, r in made if q == k)['lift']['cards'] = u
-    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'sha', 'heal', 'gaps', 'sweep', 'lines', 'lift', 'cut', 'join', 'film', 'tiles', 'level')
+    for (says, name, _), u in zip(two, urls[len(made):]):
+        says[name] = u
+    keep = ('format', 'width', 'height', 'seconds', 'bytes', 'sha', 'heal', 'gaps', 'sweep', 'lines', 'lift', 'cut', 'join', 'film', 'tiles', 'level', 'lips')
     res['outs'] = [{'k': k, 'out': u, **{x: r[x] for x in keep if x in r}} for (k, _, _, r), u in zip(made, urls)]
     res['renders'] = len(made)
 

@@ -127,6 +127,7 @@ come from the same page.
 | `engine/grid.py` | a batch item too: sheets of small grey cells from many moments of one or two videos, all sheets from one pass (below) |
 | `engine/cut.py` | a batch item too: a finished video cut into a shorter one, exact to the frame, its sound joined (below) |
 | `engine/join.py` | a batch item too: parts of several finished videos as one video, exact to the frame, their sound at one loudness (below) |
+| `engine/lips.py` | a batch item too: the shots of a video where somebody speaks, cut out for a lip-sync service with one voice each, and what it gives back put in again (below) |
 | `engine/film.py` | a batch item too, on the farm only: a whole finished video drawn from its render body, in Creatomate's place (below) |
 | `farm/` | the five jobs on machines of their own instead of GitHub's: `farm/README.md` |
 | `tests/` | unit tests on drawn frames, no media: `python -m unittest discover -s tests` (workflow `test.yml`, no secrets) |
@@ -384,6 +385,15 @@ The caller takes sentences out of a finished video. Two items do its frame work.
   source, a cut past the end of the video or a file that is not what was asked is `{ok: false, why}`, and the caller renders elsewhere.
 - Measured (2026-12-24): a 57 s cut of a 1080 × 1920 ad against the same cut from Creatomate: all 1,704 frames the same picture. The music dips
   by 4 dB at a join (median of 29) where the fades to silence of the old render left a hole of 23 dB.
+
+### A lip-sync, before and after the service (`engine/lips.py`, batch items `{lips: "ask", …}` and `{lips: "back", …}`, 2026-12-28)
+A lip-sync service moves the mouth of whoever is in the picture and bills every second, so it gets only the shots where a person speaks on camera, joined, each with
+the voice of the person who speaks in it. **Whose voice that is, the original sound says**, not the new one: the picture was cut to the original, a longer translated
+sentence runs on over the next face (94 shots of 7 ads marked by eye: right in 92, the other 2 were lines given to the wrong speaker before). With two people in the picture and both
+heard in the shot, both voices go. The caller's scenes are half a second rough: their edges go to the real cuts, cuts inside a scene are found too.
+The clip keeps the original's speech as its own sound: the service finds the mouth by it, and a clip without sound fails.
+On the way back the frames go in **by number, never by time** (one frame less of 1,331 is normal), and the answer says in how many of the frames with a voice the picture
+changed (`moved` of `speech`): close and medium shots 92-93 %, two wide shots nothing. A shot that came back as another picture stays as it was.
 
 ### Parts of several videos as one (`engine/join.py`, batch item `{join: 1, …}`, 2026-12-25)
 The caller puts the opening of one finished ad in front of another one. Both keep their own frames and their own sound: nothing is drawn or

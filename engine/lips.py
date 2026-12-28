@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""The two halves of a lip-sync: the shots where somebody speaks, cut out for the lip-sync service with one voice each, and the shots it gives back put into the video.
+
+Why (2026-12-28, the caller's localizations): a service that gets the whole video with the mixed dub moves the mouth of whoever is in the picture, a listener too, and
+bills every second. Sent instead: only the shots where a person speaks on camera, joined, and over each shot only the voice of the person who speaks in it.
+Who that is, the ORIGINAL sound says: the picture was cut to it, so the voice heard most in a shot is the face in it (94 shots of 7 ads marked by eye: right in all but 2,
+both a line whose speaker was wrong already). The new voice does not say it: a longer sentence runs on over the next face.
+
+    ask = {"lips": "ask", "source": URL, "speech": URL, "fps": 30, "width": 1080, "height": 1920,
+           "scenes": [[start, end, people], ...], "lines": [{"from": s, "to": s, "at": s, "secs": s, "skip": s, "who": "A", "source": URL}, ...]}
+source: the video without its texts; speech: the original with its sound (the service finds the mouth that speaks by it, a clip without sound fails).
+scenes: the caller's own idea of the scenes where a person speaks on camera, in seconds (within half a second), and how many people are in them. The real cuts are found here,
+    those inside a scene too. lines: from / to = when the line was said in the original, at / secs = when the new one is said,
+    source = its sound file, played from `skip` on.
+The answer's `lips`: {ok: true, shots: [[first frame, frame after the last, "A"], ...], frames, voice}; the item's file = the clip, voice = the sound that goes with it.
+    {ok: false, why} when there is nothing to send. Then the item's file is that JSON.
+
+    back = {"lips": "back", "source": URL, "made": URL, "voice": URL, "fps": 30, "width": 1080, "height": 1920, "shots": [[a, b, "A"], ...]}
+made: what the service gave back for the clip. Its frames go into the video by their number, never by time: it may give a frame or two less (the last one is held).
+The answer's `lips`: {ok: true, shots: [[a, b], ...] of the ones put back, speech, moved, left: [...]}; the item's file = the whole video, without sound. moved of speech = in how many of
+    the frames with a voice the picture changed at all: the service leaves a mouth alone when a face is small or turned away. A shot whose picture is another one than was sent
+    (`left`: a shift, a jump) stays as it was. {ok: false, why} when the file is not what was asked for, or nothing changed: the caller goes on without."""
+import json, os, subprocess
+
+import numpy as np
+
+import cut
+from cut import QUIET, SR, _secs, https, whole
+from stills import ENV, Refused
+
+SMALL = (68, 120)                   # the size the cuts are looked for at
+NEAR = 0.5                          # s a scene's edge may be off
+EDGE, INNER = 8, 14                 # grey levels between two frames: a cut near a scene's edge, one nobody told us about
+SHORT = 8                           # frames: a shorter shot is not worth sending
+SAID = 0.2                          # s of the new voice a shot needs
+BOTH = 0.35                         # share of the original's voice in a shot the second person needs to be sent too (two people in the picture only)
+MAX_SECONDS, MAX_LINES, MAX_SCENES = 150, 200, 200
+LOUD = -17.0                        # dB, the voice's own level while it speaks
+GRID, MOVED, ALIEN = (270, 480), 6, 14      # the picture changed where a cell of 8 x 8 did by more than MOVED; a whole picture off by ALIEN is another one
+QUIET_DB = -38
+
+
+def is_lips(body):
+    return isinstance(body, dict) and 'lips' in body
+
+
+def _who(x, what):
+    if not isinstance(x, str) or not 1 <= len(x) <= 60:
+        raise Refused(f'{what}: a name expected')
+    return x
+
+
+def plan(body):
+    """Check a lips body; raises Refused."""
+    step = body.get('lips')
+    keys = {'ask': {'lips', 'source', 'speech', 'fps', 'width', 'height', 'scenes', 'lines'}, 'back': {'lips', 'source', 'made', 'voice', 'fps', 'width', 'height', 'shots'}}
+    if not isinstance(step, str) or step not in keys or set(body) != keys[step]:
+        raise Refused('lips: ask or back with its own keys expected')
+    p = {'step': step, 'fps': whole(body['fps'], 10, 60, 'fps'), 'w': whole(body['width'], 16, 2160, 'width'), 'h': whole(body['height'], 16, 3840, 'height'),
+         'source': https(body['source'])}
+    if p['w'] % 2 or p['h'] % 2:
+        raise Refused('width and height must be even')
+    if step == 'back':
+        p.update(made=https(body['made']), voice=https(body['voice']), shots=_shots(body['shots']))
+        return p
+    p['speech'] = https(body['speech'])
+    if not isinstance(body['scenes'], list) or not 1 <= len(body['scenes']) <= MAX_SCENES:
+        raise Refused(f'scenes: 1-{MAX_SCENES} expected')
+    p['scenes'] = []
+    for k, s in enumerate(body['scenes']):
+        if not isinstance(s, list) or len(s) != 3:
+            raise Refused(f'scene {k}: [start, end, people] expected')
+        a, b = _secs(s[0], f'scene {k} start'), _secs(s[1], f'scene {k} end')
+        if b <= a:
+            raise Refused(f'scene {k} ends before it starts')
+        p['scenes'].append((a, b, whole(s[2], 0, 1000, f'scene {k} people')))
+    if not isinstance(body['lines'], list) or not 1 <= len(body['lines']) <= MAX_LINES:
+        raise Refused(f'lines: 1-{MAX_LINES} expected')
+    p['lines'] = []
+    for k, l in enumerate(body['lines']):
+        if not isinstance(l, dict) or set(l) != {'from', 'to', 'at', 'secs', 'skip', 'who', 'source'}:
+            raise Refused(f'line {k}: from, to, at, secs, skip, who, source expected')
+        p['lines'].append({**{x: _secs(l[x], f'line {k} {x}') for x in ('from', 'to', 'at', 'secs', 'skip')}, 'who': _who(l['who'], f'line {k} who'), 'source': https(l['source'])})
+    return p
+
+
+def _shots(v):
+    if not isinstance(v, list) or not 1 <= len(v) <= 400:
+        raise Refused('shots: 1-400 expected')
+    out, last = [], 0
+    for k, s in enumerate(v):
+        if not isinstance(s, list) or len(s) != 3:
+            raise Refused(f'shot {k}: [first, after, who] expected')
+        a, b = whole(s[0], last, 10 ** 6, f'shot {k} first'), whole(s[1], 1, 10 ** 6, f'shot {k} after')
+        if b <= a:
+            raise Refused(f'shot {k} is empty')
+        out.append((a, b, _who(s[2], f'shot {k} who')))
+        last = b
+    return out
+
+
+def sources(body):
+    return [body['source'], body['speech'], *(l['source'] for l in body['lines'])] if body['lips'] == 'ask' else [body['source'], body['made'], body['voice']]
+
+
+def cuts(diff, scenes, fps):
+    """The shots of the scenes, in frames: [(first, after, people)]. diff[i] = grey levels between frame i and i + 1."""
+    n = len(diff) + 1
+
+    def snap(t):
+        k = round(t * fps)
+        if k <= 3 or k >= n - 3:
+            return 0 if k <= 3 else n
+        near = round(NEAR * fps)
+        lo, hi = max(1, k - near), min(n - 1, k + near)
+        j = lo + int(np.argmax(diff[lo - 1:hi]))
+        return j if diff[j - 1] > EDGE else k
+
+    def inner(a, b):
+        """Cuts the caller did not name: a jump that stands alone (a whip or a flash changes every frame round it)."""
+        out = []
+        for j in range(a + SHORT, b - SHORT + 1):             # nearer to an end = the caller's edge is a few frames off, or a dissolve
+            d, round_ = diff[j - 1], np.r_[diff[max(a, j - 5):j - 1], diff[j:min(b - 1, j + 4)]]
+            if d > INNER and len(round_) and d > 3 * float(np.median(round_)) and d >= round_.max():
+                out.append(j)
+        return out
+
+    out, last = [], 0
+    for s, e, people in sorted(scenes):
+        a, b = max(last, snap(s)), snap(e)
+        if b - a < 2:
+            continue
+        for x, y in zip([a, *inner(a, b)], [*inner(a, b), b]):
+            out.append((x, y, people))
+        last = b
+    return out
+
+
+def speakers(shots, lines, fps):
+    """[(first, after, who)] of the shots to send: whose voice the original has in the shot; with two people in the picture and both heard, both («A+B»)."""
+    out = []
+    for a, b, people in shots:
+        if b - a < SHORT:
+            continue
+        s, e, was = a / fps, b / fps, {}
+        for l in lines:
+            o = min(e, l['to']) - max(s, l['from'])
+            if o > 0:
+                was[l['who']] = was.get(l['who'], 0) + o
+        if not was:
+            continue
+        top = sorted(was, key=lambda w: -was[w])
+        total = sum(was.values())
+        who = [top[0], *(w for w in top[1:] if people > 1 and was[w] >= BOTH * total)]
+        said = sum(max(0, min(e, l['at'] + l['secs']) - max(s, l['at'])) for l in lines if l['who'] in who)
+        if said >= SAID:
+            out.append((a, b, '+'.join(sorted(who)), set(who)))
+    return out
+
+
+def _pcm(path, secs=None, skip=0):
+    r = subprocess.run([*QUIET, *(['-ss', f'{skip:.3f}'] if skip else []), '-i', path, '-map', '0:a:0?', '-ac', '1', '-ar', str(SR), *(['-t', f'{secs:.3f}'] if secs else []), '-f', 'f32le', '-'],
+                       capture_output=True, timeout=300, env=ENV)
+    return np.frombuffer(r.stdout[:len(r.stdout) // 4 * 4], np.float32)
+
+
+def voices(p, files, n):
+    """One track for each person over the whole video, each line laid where it is said, all lines at one level."""
+    out = {}
+    for l in p['lines']:
+        x = _pcm(files[l['source']], l['secs'], l['skip']).copy()
+        if not len(x):
+            raise RuntimeError('a line has no sound')
+        f = min(len(x), round(0.02 * SR))
+        x[-f:] *= np.linspace(1, 0, f, dtype=np.float32)
+        loud = np.sqrt(np.convolve(x * x, np.ones(2400, np.float32) / 2400, 'same')[::1200])
+        rms = float(np.sqrt((loud[loud > loud.max() * 0.1] ** 2).mean())) if loud.max() > 1e-5 else 0
+        if rms:
+            x *= min(10 ** (LOUD / 20) / rms, 0.95 / float(np.abs(x).max()))
+        t, i = out.setdefault(l['who'], np.zeros(n, np.float32)), round(l['at'] * SR)
+        m = max(0, min(len(x), n - i))
+        t[i:i + m] += x[:m]
+    return out
+
+
+def ask(p, files, base):
+    path, fmt, v, st = cut.open_video(files, p['source'])
+    fps, ts = p['fps'], cut.times(path, fmt)
+    n = cut.length(ts, fps)
+    size = SMALL[0] * SMALL[1]
+    every = np.frombuffer(b''.join(cut.decode(path, fmt, f'scale={SMALL[0]}:{SMALL[1]}:flags=area,format=gray', size)), np.uint8).reshape(-1, size)
+    if not len(every):
+        raise RuntimeError('ffmpeg could not read the video')
+    grid = [min(cut.frame_at(ts, f, fps), len(every) - 1) for f in range(n)]
+    diff = np.array([np.abs(every[grid[i + 1]].astype(np.int16) - every[grid[i]]).mean() for i in range(n - 1)])
+    send = speakers(cuts(diff, p['scenes'], fps), p['lines'], fps)
+    frames = sum(b - a for a, b, *_ in send)
+    if not send:
+        return _answer({'ok': False, 'why': 'no shot where a person speaks on camera'}, base)
+    if frames > MAX_SECONDS * fps:
+        return _answer({'ok': False, 'why': f'{frames / fps:.0f} s of speech on camera, over {MAX_SECONDS}'}, base)
+    at = lambda f: round(f * SR / fps)
+    was, own = _pcm(files[p['speech']]), voices(p, files, at(n))
+    if not len(was):
+        raise Refused('the original has no sound')
+    was = np.r_[was, np.zeros(max(0, at(n) - len(was)), np.float32)]
+    src = np.concatenate([was[at(a):at(a) + at(b) - at(a)] for a, b, *_ in send])
+    new = np.concatenate([np.clip(sum(own[w][at(a):at(b)] for w in who), -1, 1) for a, b, _, who in send])
+    snd, voice = base + '.src.wav', base + '.voice.wav'
+    cut.wav(np.repeat(src[:, None], 2, 1), snd)
+    cut.wav(np.repeat(new[:, None], 2, 1), base + '.new.wav')
+    subprocess.run([*QUIET, '-y', '-f', 'wav', '-i', base + '.new.wav', '-ac', '1', '-c:a', 'pcm_s16le', voice], check=True, timeout=120, env=ENV)
+    want = [grid[f] for a, b, *_ in send for f in range(a, b)]
+    out, read, why = cut.write([(path, fmt, cut.look(v, st, p['w'], p['h']), want)], snd, p['w'], p['h'], fps, cut.colours(st), base)
+    for f in (snd, base + '.new.wav'):
+        os.remove(f)
+    if why:
+        return _answer({'ok': False, 'why': why}, base)
+    return {'lips': {'ok': True, 'shots': [[a, b, who] for a, b, who, _ in send], 'frames': read['frames'], 'worst': read['worst']}, 'voice': voice, 'mime': 'video/mp4', 'format': 'mp4',
+            'width': p['w'], 'height': p['h'], 'seconds': round(frames / fps, 3), 'bytes': os.path.getsize(out), 'path': out}
+
+
+def spoken(voice, n, fps):
+    """Which of n frames have the voice in them."""
+    x, k = _pcm(voice), SR // fps
+    x = np.r_[x, np.zeros(max(0, n * k - len(x)), np.float32)][:n * k].reshape(n, k)
+    return 20 * np.log10(np.sqrt((x ** 2).mean(1)) + 1e-9) > QUIET_DB
+
+
+def _look(path, fmt, vf=''):
+    """A video seen small, in grey: one (cells high, cells wide) array of 8 x 8 cell sums a frame, not kept whole in memory."""
+    w, h = GRID[0] // 8 * 8, GRID[1]
+    for b in cut.decode(path, fmt, f'{vf}scale={GRID[0]}:{h}:flags=area,crop={w}:{h}:0:0,format=gray', w * h):
+        yield np.frombuffer(b, np.uint8).reshape(h, w)
+
+
+def back(p, files, base):
+    path, fmt, v, st = cut.open_video(files, p['source'])
+    made, mfmt, mv, mst = cut.open_video(files, p['made'])
+    fps, w, h = p['fps'], p['w'], p['h']
+    ts, mts = cut.times(path, fmt), cut.times(made, mfmt)
+    n, asked = cut.length(ts, fps), sum(b - a for a, b, _ in p['shots'])
+    if p['shots'][-1][1] > n:
+        raise Refused('a shot ends after the video')
+    rate = (len(mts) - 1) / (mts[-1] - mts[0]) if len(mts) > 1 and mts[-1] > mts[0] else 0
+    if not asked - 4 <= len(mts) <= asked + 4 or abs(rate - fps) > 0.2 or abs(mv['width'] / mv['height'] - w / h) > 0.02:
+        return _answer({'ok': False, 'why': f'the service gave {len(mts)} frames at {rate:.1f} a second for {asked} at {fps}, {mv["width"]} x {mv["height"]}'}, base)
+    where = {}                                              # frame of the video -> frame of the clip
+    for a, b, _ in p['shots']:
+        for f in range(a, b):
+            where[f] = min(len(where), len(mts) - 1)
+    # 1. what changed, seen small
+    said, moved, off = spoken(files[p['voice']], asked, fps), np.zeros(asked, bool), np.zeros(asked)
+    grid = [cut.frame_at(ts, f, fps) for f in range(n)]
+    order = [f for a, b, _ in p['shots'] for f in range(a, b)]
+    A, B, i, j, y = _look(path, fmt), _look(made, mfmt), -1, -1, None
+    for k, f in enumerate(order):
+        while i < grid[f]:
+            x = next(A)
+            i += 1
+        while j < where[f]:
+            y = next(B)
+            j += 1
+        d = np.abs(x.astype(np.int16) - y).reshape(GRID[1] // 8, 8, -1, 8).mean((1, 3))
+        moved[k], off[k] = (d > MOVED).any(), d.mean()
+    A.close()
+    B.close()
+    put, left, k = [], [], 0
+    for a, b, _ in p['shots']:
+        (put if float(np.median(off[k:k + b - a])) < ALIEN else left).append([a, b])
+        k += b - a
+    good = np.concatenate([np.full(b - a, [a, b] in put) for a, b, _ in p['shots']])
+    c = {'speech': int(said.sum()), 'moved': int((said & moved & good).sum()), 'left': left}
+    if not put or not c['moved']:
+        return _answer({'ok': False, 'why': 'no mouth moved' if put else 'the service gave another picture', **c}, base)
+    # 2. the video with those shots in it
+    out, small = base + '.mp4', base + '.gray'
+    tags, gsize = cut.colours(st), cut.SMALL[0] * cut.SMALL[1]
+    grey = f'scale={cut.SMALL[0]}:{cut.SMALL[1]}:flags=area,format=gray'
+    enc = subprocess.Popen([*QUIET, '-y', *tags, '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-', '-map', '0:v', '-c:v', 'libx264',
+                            '-preset', 'fast', '-crf', '15', '-maxrate', str(cut.TOP), '-bufsize', str(cut.TOP), '-pix_fmt', 'yuv420p', *tags, '-movflags', '+faststart',
+                            '-f', 'mp4', out, '-map', '0:v', '-vf', grey, '-f', 'rawvideo', small], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV)
+    size, mine = w * h * 3 // 2, {f for a, b in put for f in range(a, b)}
+    A, B = cut.decode(path, fmt, cut.look(v, st, w, h), size), cut.decode(made, mfmt, cut.look(mv, mst, w, h), size)
+    i, j, x, y = -1, -1, None, None
+    try:
+        for f in range(n):
+            while i < grid[f]:
+                x = next(A)
+                i += 1
+            if f in mine:
+                while j < where[f]:
+                    y = next(B)
+                    j += 1
+            enc.stdin.write(y if f in mine else x)
+        enc.stdin.close()
+    except (BrokenPipeError, StopIteration):
+        enc.stdin.close()
+        raise RuntimeError('the video could not be written') from None
+    finally:
+        A.close()
+        B.close()
+    if enc.wait(timeout=600):
+        raise RuntimeError('ffmpeg could not write the video')
+    got, asked_, worst = 0, np.fromfile(small, np.uint8).reshape(-1, gsize).astype(np.int16), 0.0
+    for b in cut.decode(out, 'mov', grey, gsize):
+        if got < len(asked_):
+            worst = max(worst, float(np.abs(np.frombuffer(b, np.uint8) - asked_[got]).mean()))
+        got += 1
+    os.remove(small)
+    if got != n or worst > cut.WORST:
+        return _answer({'ok': False, 'why': f'the file is not what was asked: {got} of {n} frames, a frame off by {worst:.1f}', **c}, base)
+    return {'lips': {'ok': True, 'shots': put, **c, 'frames': got, 'worst': round(worst, 2)}, 'mime': 'video/mp4', 'format': 'mp4', 'width': w, 'height': h,
+            'seconds': round(n / fps, 3), 'bytes': os.path.getsize(out), 'path': out}
+
+
+def _answer(c, base):
+    with open(base + '.json', 'w') as f:
+        json.dump(c, f)
+    return {'lips': c, 'mime': 'application/json', 'format': 'json', 'bytes': os.path.getsize(base + '.json'), 'path': base + '.json'}
+
+
+def render_safe(body, files, base):
+    """For a batch: an error here is this item's own answer, never the end of the batch. -> the numbers the job reports + `path` (and `voice`, a second file)"""
+    try:
+        p = plan(body)
+        return (ask if p['step'] == 'ask' else back)(p, files, base)
+    except Refused as e:
+        return _answer({'ok': False, 'why': str(e)[:200]}, base)
+    except (RuntimeError, ValueError, ArithmeticError, IndexError, KeyError, MemoryError, OSError, StopIteration, subprocess.SubprocessError) as e:
+        return _answer({'ok': False, 'why': 'it failed: ' + type(e).__name__}, base)
