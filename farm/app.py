@@ -29,9 +29,10 @@ import time
 
 import modal
 
-ID = {'job': 'rec', 'base': 'app', 'table': 'tbl', 'field': 'fld'}                 # + 14 letters and digits; the key is a word
+ID = {'job': r'rec[A-Za-z0-9]{14}', 'jobs': r'rec[A-Za-z0-9]{14}(?:,rec[A-Za-z0-9]{14}){0,39}', 'base': r'app[A-Za-z0-9]{14}', 'table': r'tbl[A-Za-z0-9]{14}',
+      'field': r'fld[A-Za-z0-9]{14}', 'key': r'[A-Za-z][A-Za-z0-9]{0,30}'}
 JOBS = {'media': ('job', 'base', 'table', 'field', 'key'), 'endcard': ('job', 'base', 'table', 'field'), 'static': ('job', 'base', 'table', 'field'),
-        'loc': ('job', 'base', 'table')}
+        'loc': ('job', 'base', 'table'), 'shot': ('jobs', 'base', 'table')}
 CORES = 4
 LATE = 3600        # s after the start nobody waits for the job any more. A machine that dies each time (memory) is started again without end otherwise
 
@@ -53,7 +54,7 @@ def asked(file, body):
     names = JOBS[lane]
     given = body.get('inputs') if isinstance(body, dict) else None
     ids = {k: str(v) for k, v in given.items()} if isinstance(given, dict) else {}
-    bad = [k for k in names if not re.fullmatch(ID[k] + r'[A-Za-z0-9]{14}' if k in ID else r'[A-Za-z][A-Za-z0-9]{0,30}', ids.get(k, ''))]
+    bad = [k for k in names if not re.fullmatch(ID[k], ids.get(k, ''))]
     if bad or set(ids) - set(names):
         raise ValueError(f'inputs: {", ".join(bad or sorted(set(ids) - set(names)))}')
     return lane, ids
@@ -115,11 +116,16 @@ def loc(sent: float, ids: dict):
 
 
 @app.function(**machine, timeout=12 * 60)
+def shot(sent: float, ids: dict):
+    work('shot', sent, ids)
+
+
+@app.function(**machine, timeout=12 * 60)
 def alone(sent: float, job: dict):
     return answer(sent, job)
 
 
-START = {'media': media, 'endcard': endcard, 'static': static, 'loc': loc}
+START = {'media': media, 'endcard': endcard, 'static': static, 'loc': loc, 'shot': shot}
 
 
 @app.function(image=modal.Image.debian_slim('3.13').pip_install('fastapi==0.168.4'), max_containers=2)

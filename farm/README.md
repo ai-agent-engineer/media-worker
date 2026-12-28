@@ -8,7 +8,7 @@ the Actions of this repository are left with what they are for, its tests.
 | File | What |
 |---|---|
 | `Dockerfile`, `requirements.txt` | the machine of every job: Ubuntu 24.04 with its ffmpeg 6.1 as in GitHub's lane, the packages, the text reader, the fonts, the browser; and what `engine/film.py` draws with, which GitHub's lane does not have |
-| `app.py` | the four jobs of `.github/workflows/` with the same scripts, inputs and time limits, the door that starts them, and the door for a job without a record |
+| `app.py` | the five jobs of `.github/workflows/` with the same scripts, inputs and time limits, the door that starts them, and the door for a job without a record |
 | `../.github/workflows/deploy.yml` | every push to main whose tests are green goes live here by itself |
 | `../tests/test_farm.py` | the doors (the second against Modal's own client), the start of a job, both lanes the same |
 | `../.github/workflows/farm.yml` | a change of the machine, an engine, the worker or a test: the machine can be built, and all tests pass on it (those of `engine/film.py` only here); the deploy waits for it |

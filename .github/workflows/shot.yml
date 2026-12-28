@@ -1,0 +1,63 @@
+# Pictures of playables: worker/shot_job.py on up to 40 records (inputs = ids only; the file's link comes from the record, read with the
+# repository secrets). Started by the caller's automation through the API (workflow_dispatch needs a token with Actions: write on this
+# repository, so nobody else can start it).
+#
+# This repository is public, and so are its Actions logs. Same rules as loc.yml:
+# - inputs are ids only (they show in the step env header);
+# - the worker prints counts and timings only;
+# - no artifacts: the picture goes to the caller's hosting with a secret and from there into the record;
+# - no pull_request / pull_request_target triggers, so a fork can never run a workflow with these secrets.
+# The browser runs a playable's own code: that step gets no secret, and the browser no network.
+name: shot
+run-name: shot
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: record ids (rec…), with commas between them, 40 at most
+        required: true
+      base:
+        description: base id (app…)
+        required: true
+      table:
+        description: table id (tbl…)
+        required: true
+permissions:
+  contents: read
+jobs:
+  shot:
+    # pinned like loc.yml. The image has Chrome, so no browser is installed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      JOBS: ${{ inputs.jobs }}
+      BASE: ${{ inputs.base }}
+      TABLE: ${{ inputs.table }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: tools
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm install --no-save --no-audit --no-fund --silent playwright@1.63.0
+      - name: read
+        env:
+          AIRTABLE_TOKEN: ${{ secrets.AIRTABLE_TOKEN }}
+        run: python3 worker/shot_job.py --jobs "$JOBS" --base "$BASE" --table "$TABLE" --work "$RUNNER_TEMP/shot" --step read
+      - name: draw
+        env:
+          SHOT_CHANNEL: chrome
+        run: python3 worker/shot_job.py --jobs "$JOBS" --base "$BASE" --table "$TABLE" --work "$RUNNER_TEMP/shot" --step draw
+      - name: write
+        env:
+          AIRTABLE_TOKEN: ${{ secrets.AIRTABLE_TOKEN }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+        run: python3 worker/shot_job.py --jobs "$JOBS" --base "$BASE" --table "$TABLE" --work "$RUNNER_TEMP/shot" --step write

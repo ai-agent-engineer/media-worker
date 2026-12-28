@@ -14,7 +14,7 @@ if HERE:
     sys.path.insert(0, str(ROOT / 'farm'))
     import app as farm
 
-IDS = {'job': 'rec' + 'J' * 14, 'base': 'app' + 'B' * 14, 'table': 'tbl' + 'T' * 14, 'field': 'fld' + 'F' * 14, 'key': 'mix'}
+IDS = {'job': 'rec' + 'J' * 14, 'jobs': 'rec' + 'J' * 14 + ',rec' + 'K' * 14, 'base': 'app' + 'B' * 14, 'table': 'tbl' + 'T' * 14, 'field': 'fld' + 'F' * 14, 'key': 'mix'}
 text = lambda path: (ROOT / path).read_text(encoding='utf-8')
 
 
@@ -58,8 +58,8 @@ class Farm(unittest.TestCase):
         held = [x for f in ('requirements.txt', 'farm/requirements.txt') for x in text(f).split('\n') if x and not x.startswith('#')]
         drawing = [x for x in held if x.split('==')[0] in ('skia-python', 'uharfbuzz')]                                                # engine/film.py runs here only
         self.assertEqual((sorted(sweep.READER), len(drawing)), (sorted(set(held) - set(drawing)), 2))
-        browser = re.findall(r'playwright(?::v|@)([\d.]+)', text('farm/Dockerfile') + text('.github/workflows/loc.yml'))
-        self.assertEqual((len(browser), len(set(browser))), (3, 1))
+        browser = re.findall(r'playwright(?::v|@)([\d.]+)', text('farm/Dockerfile') + text('.github/workflows/loc.yml') + text('.github/workflows/shot.yml'))
+        self.assertEqual((len(browser), len(set(browser))), (4, 1))
 
     def run_here(self, lane, script, sent=None):
         """work() with a stand-in for the worker's script -> what it was given."""
