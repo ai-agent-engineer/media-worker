@@ -64,7 +64,7 @@ class Lips(unittest.TestCase):
 
     def ask(self, **k):
         return {'lips': 'ask', 'source': U + 'clean.mp4', 'speech': U + 'src.mp4', 'fps': FPS, 'width': W, 'height': H, 'scenes': SCENES,
-                'lines': [{'from': a, 'to': b, 'at': at, 'secs': s, 'who': w, 'source': U + w + '.wav'} for w, a, b, at, s, _ in LINES], **k}
+                'lines': [{'from': a, 'to': b, 'at': at, 'secs': s, 'skip': 0, 'who': w, 'source': U + w + '.wav'} for w, a, b, at, s, _ in LINES], **k}
 
     def back(self, shots, **k):
         return {'lips': 'back', 'source': U + 'clean.mp4', 'made': U + 'made.mp4', 'voice': U + 'A.wav', 'fps': FPS, 'width': W, 'height': H, 'shots': shots, **k}
@@ -141,6 +141,13 @@ class Lips(unittest.TestCase):
             with self.assertRaises(Refused):
                 lips.plan(b)
         self.assertEqual(lips.sources(good), [U + 'clean.mp4', U + 'src.mp4', *(U + w + '.wav' for w in 'ABAB')])
+
+    def test_a_line_starts_after_its_skip(self):
+        p, two = os.path.join(self.d, 'two.wav'), np.r_[sine(300, 0.5), sine(900, 0.5)]
+        cut.wav(np.repeat(two[:, None], 2, 1), p)
+        x = lips._pcm(p, 0.4, 0.5)
+        self.assertEqual(len(x), round(0.4 * SR))
+        self.assertGreater(share(x, 900), 0.98)
 
 
 if __name__ == '__main__':

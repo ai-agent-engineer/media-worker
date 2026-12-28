@@ -7,10 +7,11 @@ Who that is, the ORIGINAL sound says: the picture was cut to it, so the voice he
 both a line whose speaker was wrong already). The new voice does not say it: a longer sentence runs on over the next face.
 
     ask = {"lips": "ask", "source": URL, "speech": URL, "fps": 30, "width": 1080, "height": 1920,
-           "scenes": [[start, end, people], ...], "lines": [{"from": s, "to": s, "at": s, "secs": s, "who": "A", "source": URL}, ...]}
+           "scenes": [[start, end, people], ...], "lines": [{"from": s, "to": s, "at": s, "secs": s, "skip": s, "who": "A", "source": URL}, ...]}
 source: the video without its texts; speech: the original with its sound (the service finds the mouth that speaks by it, a clip without sound fails).
 scenes: the caller's own idea of the scenes where a person speaks on camera, in seconds (within half a second), and how many people are in them. The real cuts are found here,
-    those inside a scene too. lines: from / to = when the line was said in the original, at / secs = when the new one is said, source = its sound file.
+    those inside a scene too. lines: from / to = when the line was said in the original, at / secs = when the new one is said,
+    source = its sound file, played from `skip` on.
 The answer's `lips`: {ok: true, shots: [[first frame, frame after the last, "A"], ...], frames, voice}; the item's file = the clip, voice = the sound that goes with it.
     {ok: false, why} when there is nothing to send. Then the item's file is that JSON.
 
@@ -77,9 +78,9 @@ def plan(body):
         raise Refused(f'lines: 1-{MAX_LINES} expected')
     p['lines'] = []
     for k, l in enumerate(body['lines']):
-        if not isinstance(l, dict) or set(l) != {'from', 'to', 'at', 'secs', 'who', 'source'}:
-            raise Refused(f'line {k}: from, to, at, secs, who, source expected')
-        p['lines'].append({**{x: _secs(l[x], f'line {k} {x}') for x in ('from', 'to', 'at', 'secs')}, 'who': _who(l['who'], f'line {k} who'), 'source': https(l['source'])})
+        if not isinstance(l, dict) or set(l) != {'from', 'to', 'at', 'secs', 'skip', 'who', 'source'}:
+            raise Refused(f'line {k}: from, to, at, secs, skip, who, source expected')
+        p['lines'].append({**{x: _secs(l[x], f'line {k} {x}') for x in ('from', 'to', 'at', 'secs', 'skip')}, 'who': _who(l['who'], f'line {k} who'), 'source': https(l['source'])})
     return p
 
 
@@ -157,8 +158,8 @@ def speakers(shots, lines, fps):
     return out
 
 
-def _pcm(path, secs=None):
-    r = subprocess.run([*QUIET, '-i', path, '-map', '0:a:0?', '-ac', '1', '-ar', str(SR), *(['-t', f'{secs:.3f}'] if secs else []), '-f', 'f32le', '-'],
+def _pcm(path, secs=None, skip=0):
+    r = subprocess.run([*QUIET, *(['-ss', f'{skip:.3f}'] if skip else []), '-i', path, '-map', '0:a:0?', '-ac', '1', '-ar', str(SR), *(['-t', f'{secs:.3f}'] if secs else []), '-f', 'f32le', '-'],
                        capture_output=True, timeout=300, env=ENV)
     return np.frombuffer(r.stdout[:len(r.stdout) // 4 * 4], np.float32)
 
@@ -167,7 +168,7 @@ def voices(p, files, n):
     """One track for each person over the whole video, each line laid where it is said, all lines at one level."""
     out = {}
     for l in p['lines']:
-        x = _pcm(files[l['source']], l['secs']).copy()
+        x = _pcm(files[l['source']], l['secs'], l['skip']).copy()
         if not len(x):
             raise RuntimeError('a line has no sound')
         f = min(len(x), round(0.02 * SR))
