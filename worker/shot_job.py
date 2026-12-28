@@ -26,6 +26,7 @@ from run_job import say, step, http, host         # noqa: E402
 ID = {'jobs': r'rec[A-Za-z0-9]{14}(?:,rec[A-Za-z0-9]{14}){0,39}', 'base': r'app[A-Za-z0-9]{14}', 'table': r'tbl[A-Za-z0-9]{14}'}
 STATUS, FILE, PICTURE, NUMBER, PLAY = FIELDS = ('Status', 'Drive URL', 'Preview', 'Creo ID', 'Auto · Play URL')
 MAX_HTML = 20 << 20
+BROWSER = 480                     # seconds; 40 playables take about half a minute
 SHOT = os.path.join(os.path.dirname(HERE), 'playable', 'shot.js')
 
 
@@ -91,11 +92,14 @@ def read(a):
 def draw(a):
     step('draw')
     pairs = [x for f in sorted(os.listdir(a.work)) if re.fullmatch(r'\d+\.html', f) for x in (f'{a.work}/{f}', f'{a.work}/{f[:-5]}.jpg')]
-    if pairs:
-        # its output may hold a page's own words: only how it ended is said
-        r = subprocess.run(['node', SHOT, *pairs], env={k: v for k, v in os.environ.items() if k not in ('AIRTABLE_TOKEN', 'FAL_KEY', 'GITHUB_TOKEN')},
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=480)
+    if not pairs:
+        return
+    env = {k: v for k, v in os.environ.items() if k in ('PATH', 'HOME', 'TMPDIR', 'SHOT_CHANNEL', 'NODE_PATH') or k.startswith('PLAYWRIGHT_')}
+    try:                                          # its output may hold a page's own words: only how it ended is said
+        r = subprocess.run(['node', SHOT, *pairs], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=BROWSER)
         say(f'the browser ended with {r.returncode}')
+    except subprocess.TimeoutExpired:             # one page that hangs does not cost the others their pictures
+        say(f'the browser was stopped after {BROWSER} s')
 
 
 def write(a):

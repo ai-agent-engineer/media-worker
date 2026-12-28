@@ -1,7 +1,7 @@
 """Tests for worker/shot_job.py: which record gets a picture, which picture, and what the three steps know. The records are dicts, the browser and the hosting stand-ins.
 
     python -m unittest discover -s tests"""
-import contextlib, io, json, os, sys, tempfile, unittest
+import contextlib, io, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -19,7 +19,7 @@ class Shot(unittest.TestCase):
         self.table, self.wrote, self.log = {}, [], io.StringIO()
         self.page = lambda url: b'<!doctype html><html>'
         self.drawn = {}                           # number -> what the browser leaves for it; nothing said = a picture
-        self.meanwhile = lambda: None
+        self.meanwhile, self.hangs = lambda: None, False
 
     def http(self, method, url, body=None, headers=None):
         self.assertEqual(headers, {'Authorization': 'Bearer t'})
@@ -29,18 +29,19 @@ class Shot(unittest.TestCase):
         return {}
 
     def browser(self, args, env=None, **_):
-        self.assertFalse({'AIRTABLE_TOKEN', 'FAL_KEY', 'GITHUB_TOKEN'} & set(env), 'a playable’s own code runs beside no key')
+        self.assertFalse({'AIRTABLE_TOKEN', 'FAL_KEY', 'GITHUB_TOKEN', 'SOME_LATER_KEY'} & set(env), 'a playable’s own code runs beside no key'); self.assertIn('PATH', env)
         for html, jpg in zip(args[2::2], args[3::2]):
             what = self.drawn.get(int(os.path.basename(jpg)[:-4]), JPG)
             if what is not None:
                 with open(jpg, 'wb') as f: f.write(what)
         self.meanwhile()
+        if self.hangs: raise subprocess.TimeoutExpired(args, 480)
         return mock.Mock(returncode=0)
 
     def go(self, *ids):
         """The whole job, step by step as the workflow runs it -> the exit code of the last step."""
         code = 0
-        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, {'AIRTABLE_TOKEN': 't', 'FAL_KEY': 'k', 'GITHUB_TOKEN': 'g'}), contextlib.redirect_stdout(self.log), \
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, {'AIRTABLE_TOKEN': 't', 'FAL_KEY': 'k', 'GITHUB_TOKEN': 'g', 'SOME_LATER_KEY': 'x'}), contextlib.redirect_stdout(self.log), \
                 mock.patch.object(shot_job, 'http', self.http), mock.patch.object(shot_job, 'host', lambda path, name, mime: f'https://files.example/{name}'), \
                 mock.patch.object(shot_job, 'page', lambda url: self.page(url)), mock.patch.object(shot_job.subprocess, 'run', self.browser):
             for name in ('read', 'draw', 'write'):
@@ -74,6 +75,10 @@ class Shot(unittest.TestCase):
         self.assertEqual((self.go(A, B, C), self.wrote), (1, []))
         self.drawn = {}
         self.assertEqual((self.go(A, B, C), [i for i, _ in self.wrote]), (1, [B, C]))
+
+    def test_a_page_that_hangs_the_browser_costs_the_others_nothing(self):
+        self.table, self.drawn, self.hangs = {A: row('one'), B: row('two')}, {1: None}, True
+        self.assertEqual((self.go(A, B), [i for i, _ in self.wrote]), (1, [A]))
 
     def test_the_public_log_names_nothing(self):
         self.table = {A: row('secretFile')}
