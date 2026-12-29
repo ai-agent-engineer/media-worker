@@ -15,7 +15,8 @@ off the ground but stands mostly outside the words is another thing: it stays, a
 with the ground. A title that fades in or out goes there too, from the first frame on which what stands in its place is shaped like it
 to the last one, and on every frame between them: a flash of light hides it for a frame or two. A title that stands still goes from the same pixels on every frame:
 one of its words that a flower or a coat comes to touch is that thing's by its colours, and stayed on the picture (one title in seven, for the last few frames).
-A ground that is not calm (a face, leaves, a pattern, the edge of a coat) cannot be guessed so: such a title is left alone, and one that can still be read afterwards too."""
+A ground that is not calm (houses, leaves, a pattern, the edge of a coat) cannot be guessed so: there, and where a title can still be read afterwards, what is behind the words is
+drawn by a model once and laid into every frame (redraw.py, `drawn` = how many frames were drawn). When that does not fit either, the title is left alone."""
 import difflib, math, re, unicodedata
 
 import cv2
@@ -299,9 +300,9 @@ def bands(asks, lead=EARLY):
     return out
 
 
-def learn(asks, lines, V, count, some, read=None):
+def learn(asks, lines, V, count, some, read=None, painter=None, until=math.inf):
     """asks + the reader's lines -> (the titles that can go, what became of each ask). some(numbers, see) -> {number: a frame's planes}, and see(number, planes) of every
-    frame up to the last of them; read(light) -> the words the reader finds in a picture"""
+    frame up to the last of them; read(light) -> the words the reader finds in a picture; painter() -> redraw.py's paint, and until = when its drawing must be done"""
     X, Y, fps, told, T = V['w'] / 1000, V['h'] / 1000, V['fps'], [], []
     frame = lambda t: max(0, min(count, int(round(t * fps))))
     box = lambda l, s, e: (frame(max(s, l[0])), frame(min(e, l[1])), l[2] * X, l[3] * X, l[4] * Y, l[5] * Y)
@@ -327,7 +328,7 @@ def learn(asks, lines, V, count, some, read=None):
             if t.first <= n < t.sure[0] + t.near or t.sure[1] - t.near < n <= t.last:
                 edge.setdefault(i, {})[n] = [np.rint(z).astype(np.uint8) for z in t.half(t.cut(P))]
     F = some(sorted({n for t, _, _ in T for n in (*t.at, t.last)}), see) if T else {}
-    good = []
+    good, hard = [], []
     for i, (t, tell, q) in enumerate(T):
         looks, left = [], 0
         for n in t.at:
@@ -340,6 +341,7 @@ def learn(asks, lines, V, count, some, read=None):
         tell['calm'] = [round(float(v), 2) for v in np.median(looks, 0)]
         if not t.quiet(tell['calm']):
             tell['why'] = 'no calm ground'
+            hard.append((t, tell, q))
             continue
         if read:
             for n in t.at[::2]:
@@ -349,7 +351,53 @@ def learn(asks, lines, V, count, some, read=None):
             tell['left'] = left
             if left > 2:
                 tell['why'] = 'it can still be read'
+                hard.append((t, tell, q))
                 continue
         tell['ok'] = True
         good.append(t)
-    return good, told
+    if hard and painter:
+        try:
+            good += drawn(hard, F, V, some, read, painter(), until)
+        except Exception as e:              # those that are gone already stay so
+            for _, tell, _ in hard:
+                if not tell['ok']:
+                    tell['why'] += ', and drawing it failed: ' + type(e).__name__
+    # in the order of the asks: the caller tells by it which is which
+    return sorted(good, key=lambda g: next(i for i, (t, _, _) in enumerate(T) if g is t or getattr(g, 'of', None) is t)), told
+
+
+def drawn(hard, F, V, some, read, paint, until):
+    """Those titles again, with what is behind them drawn (redraw.py) -> the ones that can go"""
+    import redraw
+    out, room = [], redraw.LONG
+    for t, tell, q in hard:                 # one after another: their frames are held in memory
+        long = t.last - t.first + 1
+        if long > room:
+            tell['why'] += ', and too long to draw it'
+            continue
+        shot = redraw.Shot([b[2:] for b in t.boxes], [b[2:] for b in t.others], V, [F[n] for n in t.at])
+        own = {}
+
+        def see(n, P):
+            if t.first <= n <= t.last:
+                own[n] = shot.own(P)
+        some([t.last], see)
+        got = shot.run(own, sum(t.sure) // 2, paint, until)
+        if isinstance(got, str):
+            tell['why'] += ', and ' + got
+            continue
+        g = redraw.Drawn(shot, t, got[0])
+        tell['drawn'], tell['fit'] = got[1], got[2]
+        said = []
+        for n in t.at[::2] if read else ():
+            Z = [z.copy() for z in F[n]]
+            g.off(n, Z)
+            said += read(cv2.resize(t.cut(Z)[0], None, fx=0.5 / t.k, fy=0.5 / t.k, interpolation=cv2.INTER_AREA))
+        tell['left'] = sum(len(glue(w)) for w in said if says(w, q['text']))
+        if tell['left'] > 2:
+            tell['why'] = 'it can still be read, drawn too'
+            continue
+        room -= long
+        tell['ok'], _ = True, tell.pop('why')
+        out.append(g)
+    return out

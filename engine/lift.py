@@ -1399,7 +1399,7 @@ def lift(path, fmt, lines, out, threads=4, keep=(), ask=(), until=math.inf, titl
         prints, told = _prints(path, fmt, V, ask, F, top, threads, until)
         got.setdefault('took', {})['print'] = round(time.time() - t0 - got['seconds'], 1)
     if titles:
-        t, (gone, more) = time.time(), _titles(path, fmt, V, titles, F, top, until)
+        t, (gone, more) = time.time(), _titles(path, fmt, V, titles, F, top, until, os.path.dirname(os.path.abspath(out)))
         of = [bool(q.get('card')) for q, a in zip(titles, more['title']['asked']) if a['ok']]
         prints, cards, told = [*prints, *(g for g, c in zip(gone, of) if not c)], [g for g, c in zip(gone, of) if c], {**told, **more}
         got.setdefault('took', {})['title'] = round(time.time() - t, 1)
@@ -1428,14 +1428,14 @@ def _prints(path, fmt, V, ask, F, top, threads, until):
         return no('it failed: ' + type(e).__name__)
 
 
-def _titles(path, fmt, V, asks, F, top, until):
+def _titles(path, fmt, V, asks, F, top, until, folder):
     """The titles that go off and what is told of all. Whatever goes wrong here costs the caller nothing else"""
     count = len(F) or int(probe(path, fmt)['dur'] * V['fps']) + 1
     no = lambda why: ([], {'title': {'asked': [], 'why': why}})
     if time.time() + TITLES[0] + TITLES[1] * count > until:
         return no('no time left for it')
     try:
-        import title
+        import redraw, title
         find, say = reading.reader()
         read = reading.lines(path, title.bands(asks), find, say)
 
@@ -1456,7 +1456,7 @@ def _titles(path, fmt, V, asks, F, top, until):
             import cv2
             img = cv2.cvtColor(light, cv2.COLOR_GRAY2BGR)
             return [say(img, b)[0] for b in find(img)]
-        gone, told = title.learn(asks, read['lines'], V, count, some, words)
+        gone, told = title.learn(asks, read['lines'], V, count, some, words, lambda: redraw.painter(folder), until - LEAVE[0] - LEAVE[1] * count)
         return gone, {'title': {'asked': told}}
     except Exception as e:
         return no('it failed: ' + type(e).__name__)
