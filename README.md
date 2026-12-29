@@ -549,8 +549,13 @@ the letters says what is under them.
 - **A title that stands still** (five looks at it agree) goes from the same pixels on every frame, so a letter that a coat or a flower comes to touch goes too, and the coat stays
   whole. In a flash of light it is known by its edges, not by its light. A cut told a frame late does not count: the next shot keeps its picture. A price tag that says
   the title's own price is not the title.
-- **Measured on 101 titles of 73 of the caller's sources (2026-12-25), looked at by eye:** 55 stand on a calm ground and went clean, 46 are left alone: people,
+- **Measured on 101 titles of 73 of the caller's sources (2026-12-25), looked at by eye:** 55 stand on a calm ground and went clean, 46 are not calm: people,
   streets, leaves, patterns.
+- **A ground that is not calm** (`engine/redraw.py`, 2026-12-29): the words' place, their plate with it, is drawn by a small model (LaMa, Apache 2.0, OpenCV's copy, 92 MB, brought once a job
+  and checked by its sha256) on one frame, seen as wide as the picture is, and that drawing is laid into the title's other frames, moved as the picture round it moved and in its light, so nothing
+  flickers. When what is round the words has changed too much the next frame is drawn, four times at most: then something moves behind them and the title stays (`the picture behind it moves`).
+  `drawn` = how many frames were drawn, `fit` = the worst fit in grey levels. By eye on ten titles of seven ads: nine went clean (houses, a plaid, a window, blurred flower pots, a coat under a
+  white plate, a cardigan), one stays. 4-10 s a title. No model, no time or too long (420 frames of all such titles) = it stays, as before.
 - **What stays visible:** a soft spot for a few frames where a sharp thing whips past behind the words.
 - **Time:** the reading, then 0.03 s a frame. Captions and fine print come first: with less than 60 s + 0.03 s a frame of the lift's 420 s left the titles
   stay and `lift.title.why` says so.
