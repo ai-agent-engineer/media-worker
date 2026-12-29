@@ -1428,8 +1428,8 @@ def _prints(path, fmt, V, ask, F, top, threads, until):
         return no('it failed: ' + type(e).__name__)
 
 
-def _titles(path, fmt, V, asks, F, top, until, folder):
-    """The titles that go off and what is told of all. Whatever goes wrong here costs the caller nothing else"""
+def _titles(path, fmt, V, asks, F, top, until, folder=None):
+    """The titles that go off and what is told of all. Whatever goes wrong here costs the caller nothing else. folder = where redraw.py keeps its model"""
     count = len(F) or int(probe(path, fmt)['dur'] * V['fps']) + 1
     no = lambda why: ([], {'title': {'asked': [], 'why': why}})
     if time.time() + TITLES[0] + TITLES[1] * count > until:
@@ -1456,7 +1456,7 @@ def _titles(path, fmt, V, asks, F, top, until, folder):
             import cv2
             img = cv2.cvtColor(light, cv2.COLOR_GRAY2BGR)
             return [say(img, b)[0] for b in find(img)]
-        gone, told = title.learn(asks, read['lines'], V, count, some, words, lambda: redraw.painter(folder), until - LEAVE[0] - LEAVE[1] * count)
+        gone, told = title.learn(asks, read['lines'], V, count, some, words, folder and (lambda: redraw.painter(folder)), until - LEAVE[0] - LEAVE[1] * count)
         return gone, {'title': {'asked': told}}
     except Exception as e:
         return no('it failed: ' + type(e).__name__)
