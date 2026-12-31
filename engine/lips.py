@@ -20,8 +20,9 @@ The answer's `lips`: {ok: true, shots: [[first frame, frame after the last, "A"]
 made: what the service gave back for the clip of a part. Its frames go into the video by their number, never by time: it may give a frame or two less (the last one is held).
 The answer's `lips`: {ok: true, shots: [[a, b], ...] of the ones put back, speech, moved, left: [...]}; the item's file = the whole video, without sound. moved of speech = in how many of
     the frames with a voice the picture changed at all: the service leaves a mouth alone when a face is small or turned away. A shot whose picture is another one than was sent
-    (`left`: a shift, a jump, a clip that is not as long as asked) stays as it was. {ok: false, why} when nothing changed: the caller goes on without."""
-import json, os, subprocess
+    (`left`: a shift, a jump, a clip that is not as long as asked) stays as it was. {ok: false, why} when nothing changed: the caller goes on without.
+    askew: [[first, last, degrees], ...] = where the service drew the mouth crooked (mouth.py): there the source's own frames went in. unread = why nobody looked for that."""
+import json, os, subprocess, time
 
 import numpy as np
 
@@ -39,6 +40,7 @@ MAX_SECONDS, MAX_LINES, MAX_SCENES = 150, 200, 200
 LOUD = -17.0                        # dB, the voice's own level while it speaks
 GRID, MOVED, ALIEN = (270, 480), 6, 14      # the picture changed where a cell of 8 x 8 did by more than MOVED; a whole picture off by ALIEN is another one
 QUIET_DB = -38
+LOOKING = 200                       # s the mouths may be looked at; what is not read by then stays as the service gave it
 
 
 def is_lips(body):
@@ -262,6 +264,41 @@ class Reader:
         return self.x
 
 
+def straight(p, src, clips, put, where, grid, apart, folder):
+    """Look at every mouth the service drew (mouth.py). -> ({frame: share of the source's picture}, {askew, or unread: why})
+    OpenCV is imported here only: the farm has it, the other machines have numpy alone, and there nobody looks."""
+    w, h, share, found, until = p['w'], p['h'], {}, [], time.monotonic() + LOOKING
+    size, bgr = w * h * 3 // 2, lambda b: cv2.cvtColor(np.frombuffer(b, np.uint8).reshape(h * 3 // 2, w), cv2.COLOR_YUV2BGR_I420)
+    readers = {}
+    try:
+        import cv2
+        import mouth
+        eye = mouth.Eye(folder, w, h)
+        A = readers[-1] = Reader(cut.decode(src[0], src[1], cut.look(src[2], src[3], w, h), size))
+        for i, (m, mf, mv, mst) in clips.items():
+            readers[i] = Reader(cut.decode(m, mf, cut.look(mv, mst, w, h), size))
+        for a, b in put:
+            rows = []
+            for f in range(a, b, mouth.EVERY):
+                if time.monotonic() > until:
+                    return share, {'askew': found, 'unread': f'no time left at frame {f}'}
+                i, k = where[f]
+                bad = mouth.askew(eye, bgr(readers[i].at(k)), lambda f=f: bgr(A.at(grid[f])))
+                if bad:
+                    rows.append((f, *bad))
+            for z in mouth.stretches(rows):
+                x0, y0, x1, y1 = z[3]
+                cells = np.s_[max(0, int((y0 + y1) / 2 / h * 60)):int(y1 / h * 60) + 1, max(0, int(x0 / w * 33)):int(x1 / w * 33) + 1]
+                share |= mouth.fades(z, (a, b), lambda f, c=cells: float(apart[f][c].mean()))
+                found.append([z[0], z[1], round(z[2], 1)])
+        return share, {'askew': found}
+    except Exception as e:       # whatever it is: a look that fails costs nobody the lips
+        return {}, {'askew': [], 'unread': 'the look failed: ' + type(e).__name__}
+    finally:
+        for r in readers.values():
+            r.frames.close()
+
+
 def back(p, files, base):
     path, fmt, v, st = cut.open_video(files, p['source'])
     fps, w, h = p['fps'], p['w'], p['h']
@@ -287,13 +324,14 @@ def back(p, files, base):
     shots = sorted(x for i in clips for x in p['parts'][i]['shots'])
     # 1. what changed, seen small
     A, B = Reader(_look(path, fmt)), {i: Reader(_look(c[0], c[1])) for i, c in clips.items()}
-    moved, put = 0, []
+    moved, put, apart = 0, [], {}
     for a, b in shots:
         off, m = [], 0
         for f in range(a, b):
             i, k = where[f]
             d = np.abs(A.at(grid[f]).astype(np.int16) - B[i].at(k)).reshape(GRID[1] // 8, 8, -1, 8).mean((1, 3))
             off.append(d.mean())
+            apart[f] = d
             m += said[f] and bool((d > MOVED).any())
         same = float(np.median(off)) < ALIEN
         (put if same else left).append([a, b])
@@ -303,7 +341,10 @@ def back(p, files, base):
     c = {'speech': sum(said.values()), 'moved': moved, 'left': sorted(left)}
     if not put or not moved:
         return _answer({'ok': False, 'why': 'no mouth moved' if put else 'the service gave another picture', **c}, base)
-    # 2. the video with those shots in it
+    # 2. where a mouth came back askew, the source's frames
+    share, seen = straight(p, (path, fmt, v, st), clips, put, where, grid, apart, os.path.dirname(base) or '.')
+    c.update(seen)
+    # 3. the video with those shots in it
     out, small = base + '.mp4', base + '.gray'
     tags, gsize = cut.colours(st), cut.SMALL[0] * cut.SMALL[1]
     grey = f'scale={cut.SMALL[0]}:{cut.SMALL[1]}:flags=area,format=gray'
@@ -316,7 +357,10 @@ def back(p, files, base):
     try:
         for f in range(n):
             x = A.at(grid[f])
-            enc.stdin.write(B[where[f][0]].at(where[f][1]) if f in mine else x)
+            if f in mine:
+                y, k = B[where[f][0]].at(where[f][1]), share.get(f, 0)
+                x = y if not k else x if k == 1 else (np.frombuffer(x, np.uint8) * np.float32(k) + np.frombuffer(y, np.uint8) * np.float32(1 - k) + 0.5).astype(np.uint8).tobytes()
+            enc.stdin.write(x)
         enc.stdin.close()
     except (BrokenPipeError, StopIteration):
         enc.stdin.close()
