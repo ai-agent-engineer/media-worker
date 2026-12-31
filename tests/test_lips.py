@@ -99,9 +99,9 @@ class Mouth(unittest.TestCase):
 
 class Lips(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.object(mouth, 'Eye', Eye)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(mouth, 'Eye', Eye), mock.patch.object(mouth, 'look', mouth.read)):       # in this program, and no nets
+            p.start()
+            self.addCleanup(p.stop)
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.d = t.name
@@ -184,10 +184,10 @@ class Lips(unittest.TestCase):
     def test_a_look_that_fails_costs_nothing(self):
         f = frames(lambda n: 90)
         self.made(f[40:90])
-        with mock.patch.object(mouth, 'Eye', side_effect=OSError('no net')):
+        with mock.patch.object(mouth, 'look', side_effect=OSError('no net')):
             r = self.go(self.back([[40, 90]]))
         self.assertEqual((r['lips']['ok'], r['lips'].get('askew'), r['lips'].get('unread')), (True, [], 'the look failed: OSError'), r)
-        with mock.patch.object(lips, 'LOOKING', -1):
+        with mock.patch.object(mouth, 'SECONDS', -1):
             r = self.go(self.back([[40, 90]]), 'late')
         self.assertEqual((r['lips']['ok'], r['lips'].get('unread')), (True, 'no time left at frame 40'), r)
 
