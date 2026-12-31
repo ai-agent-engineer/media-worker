@@ -20,7 +20,7 @@ TILT, OFF = 5.5, 4.5        # degrees to the line of the eyes; degrees off the s
 EVERY, LEAST = 2, 2         # every second frame is read; so many readings in a row (a gap of one is let pass) make a stretch
 EYES = 60                   # pixels at 1080 between the outer corners of the eyes
 SURE = 5.0                  # the net's own score that there is a face in the square
-FADE, REACH = 4, 12         # frames the change takes, and how far from the stretch its best moment is looked for
+FADE, REACH = 4, 6          # frames the change takes, and how far from the stretch its best moment is looked for (12 took the good lips of 0.4 s with them)
 
 
 def _get(url, sha):
