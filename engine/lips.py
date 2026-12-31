@@ -24,11 +24,9 @@ The answer's `lips`: {ok: true, shots: [[a, b], ...] of the ones put back, speec
     askew: [[first, last, degrees], ...] = where the service drew the mouth crooked (mouth.py): there the source's own frames went in. unread = why nobody looked for that."""
 import json, os, subprocess, time
 
-import cv2
 import numpy as np
 
 import cut
-import mouth
 from cut import QUIET, SR, _secs, https, whole
 from stills import ENV, Refused
 
@@ -267,11 +265,14 @@ class Reader:
 
 
 def straight(p, src, clips, put, where, grid, apart, folder):
-    """Look at every mouth the service drew (mouth.py). -> ({frame: share of the source's picture}, {askew, or unread: why})"""
+    """Look at every mouth the service drew (mouth.py). -> ({frame: share of the source's picture}, {askew, or unread: why})
+    OpenCV is imported here only: the farm has it, the other machines have numpy alone, and there nobody looks."""
     w, h, share, found, until = p['w'], p['h'], {}, [], time.monotonic() + LOOKING
     size, bgr = w * h * 3 // 2, lambda b: cv2.cvtColor(np.frombuffer(b, np.uint8).reshape(h * 3 // 2, w), cv2.COLOR_YUV2BGR_I420)
     readers = {}
     try:
+        import cv2
+        import mouth
         eye = mouth.Eye(folder, w, h)
         A = readers[-1] = Reader(cut.decode(src[0], src[1], cut.look(src[2], src[3], w, h), size))
         for i, (m, mf, mv, mst) in clips.items():
@@ -358,7 +359,7 @@ def back(p, files, base):
             x = A.at(grid[f])
             if f in mine:
                 y, k = B[where[f][0]].at(where[f][1]), share.get(f, 0)
-                x = y if not k else x if k == 1 else cv2.addWeighted(np.frombuffer(x, np.uint8), k, np.frombuffer(y, np.uint8), 1 - k, 0).tobytes()
+                x = y if not k else x if k == 1 else (np.frombuffer(x, np.uint8) * np.float32(k) + np.frombuffer(y, np.uint8) * np.float32(1 - k) + 0.5).astype(np.uint8).tobytes()
             enc.stdin.write(x)
         enc.stdin.close()
     except (BrokenPipeError, StopIteration):
