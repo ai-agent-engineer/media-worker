@@ -396,7 +396,8 @@ On the way back the frames go in **by number, never by time** (one frame less of
 changed (`moved` of `speech`): close and medium shots 92-98 %, wide shots of two people nothing. A shot that came back as another picture stays as it was.
 **A mouth that came back askew** (`engine/mouth.py`, 2026-12-31): at a quick turn of the head the service can draw the mouth 6-9° off the line of the eyes for half a second, and does so
 again when asked again. Every second frame is read (face, 478 points, both nets through OpenCV, on the CPU); where the mouth is askew and the source's is not, the source's own frames go
-in, faded over four frames at the moment the two mouths are most alike. `askew: [[first frame, last, degrees], …]` says where, `unread` why nobody looked. About 30 s more for a video of 54 s.
+in, faded over four frames at the moment the two mouths are most alike. `askew: [[first frame, last, degrees], …]` says where, `unread` why nobody looked. The look is a program of its own,
+without the job's secrets; a machine that has no OpenCV installs it into the job's folder first. About 30 s more for a video of 54 s.
 
 ### Parts of several videos as one (`engine/join.py`, batch item `{join: 1, …}`, 2026-12-25)
 The caller puts the opening of one finished ad in front of another one. Both keep their own frames and their own sound: nothing is drawn or

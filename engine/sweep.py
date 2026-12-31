@@ -226,14 +226,14 @@ def sweep(source, clean, result, read, sheet=None, erased=None):
 
 
 # ── the worker's side ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def _packages(folder):
-    """The reader's packages in the job's folder, installed once; the farm's machine has them (farm/Dockerfile). -> PYTHONPATH"""
-    if importlib.util.find_spec('rapidocr'):
+def _packages(folder, need='rapidocr', what=READER, name='reader'):
+    """The reader's packages (or others, known by the module `need`) in the job's folder, installed once; the farm's machine has them (farm/Dockerfile). -> PYTHONPATH"""
+    if importlib.util.find_spec(need):
         return ''
-    lib = os.path.join(folder, 'reader')
+    lib = os.path.join(folder, name)
     if not os.path.isdir(lib):
         env = {**ENV, 'HOME': os.environ.get('HOME', '/tmp'), **{k: v for k, v in os.environ.items() if k in ('PIP_CACHE_DIR', 'PIP_INDEX_URL', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'PIP_CERT')}}
-        subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '--disable-pip-version-check', '--only-binary', ':all:', '--target', lib + '.part', *READER],
+        subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '--disable-pip-version-check', '--only-binary', ':all:', '--target', lib + '.part', *what],
                        check=True, timeout=90, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.rename(lib + '.part', lib)
     return lib
