@@ -394,6 +394,9 @@ heard in the shot, both voices go. The caller's scenes are half a second rough: 
 The clip keeps the original's speech as its own sound: the service finds the mouth by it, and a clip without sound fails.
 On the way back the frames go in **by number, never by time** (one frame less of 1,331 is normal), and the answer says in how many of the frames with a voice the picture
 changed (`moved` of `speech`): close and medium shots 92-98 %, wide shots of two people nothing. A shot that came back as another picture stays as it was.
+**A mouth that came back askew** (`engine/mouth.py`, 2026-12-31): at a quick turn of the head the service can draw the mouth 6-9° off the line of the eyes for half a second, and does so
+again when asked again. Every second frame is read (face, 478 points, both nets through OpenCV, on the CPU); where the mouth is askew and the source's is not, the source's own frames go
+in, faded over four frames at the moment the two mouths are most alike. `askew: [[first frame, last, degrees], …]` says where, `unread` why nobody looked. About 30 s more for a video of 54 s.
 
 ### Parts of several videos as one (`engine/join.py`, batch item `{join: 1, …}`, 2026-12-25)
 The caller puts the opening of one finished ad in front of another one. Both keep their own frames and their own sound: nothing is drawn or

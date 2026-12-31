@@ -1,11 +1,12 @@
 """engine/lips.py on a drawn video (no media files, no network): four shots of flat colour, two voices as tones, a square for a mouth."""
 import os, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'engine'))
-import cut, lips  # noqa: E402
+import cut, lips, mouth  # noqa: E402
 from stills import Refused  # noqa: E402
 
 U = 'https://v3b.fal.media/files/x/'
@@ -51,8 +52,56 @@ def share(x, hz):
     return s[abs(k - hz) < 15].sum() / max(1e-9, s.sum())
 
 
+def face(degrees, x=0.0):
+    """478 points with level eyes and a mouth that many degrees off"""
+    q, a = np.zeros((478, 2)), np.radians(degrees)
+    q[33], q[263], q[1] = (100, 100), (200, 100), (150, 150)
+    q[61], q[291] = (150 - 30 * np.cos(a), 200 - 30 * np.sin(a)), (150 + 30 * np.cos(a), 200 + 30 * np.sin(a))
+    q[2] = (x, 0)
+    return q
+
+
+class Eye:
+    """The drawn mouth is askew while it is bright: 8 degrees (the net itself is not tried here)"""
+    def __init__(self, folder, w, h):
+        self.w, self.h = w, h
+
+    def look(self, im):
+        q = face(8 if im[205:220, 130:150].mean() > 150 else 0)
+        return [q]
+
+
+class Mouth(unittest.TestCase):
+    def test_the_angle(self):
+        self.assertAlmostEqual(mouth.tilt(face(8)), 8, places=3)
+        a = np.radians(30)                                      # a head held aslant is not a crooked mouth
+        self.assertAlmostEqual(mouth.tilt(face(-6) @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])), -6, places=3)
+
+    def test_a_crooked_smile_of_the_source_is_no_fault(self):
+        eye = mock.Mock(w=1080)
+        eye.look = lambda im: [face(im)]
+        self.assertIsNone(mouth.askew(eye, 4, lambda: self.fail('nothing to ask the source')))
+        self.assertIsNone(mouth.askew(eye, 7, lambda: 5))
+        self.assertAlmostEqual(mouth.askew(eye, -7, lambda: 1)[0], 7, places=3)
+
+    def test_one_reading_is_no_stretch(self):
+        box = [1, 2, 3, 4]
+        self.assertEqual(mouth.stretches([(10, 6, box), (30, 6, box), (34, 9, [0, 3, 2, 5]), (36, 7, box)]), [[30, 36, 9, [0, 2, 3, 5]]])
+
+    def test_the_change_is_faded_where_the_mouths_are_alike(self):
+        z = [100, 110, 8, None]
+        s = mouth.fades(z, (50, 200), lambda f: 0 if f in range(90, 94) or f in range(115, 119) else 9)
+        self.assertEqual((min(s), max(s)), (90, 118))
+        self.assertEqual([round(s[f], 1) for f in (90, 93, 94, 100, 114, 115, 118)], [0.2, 0.8, 1, 1, 1, 0.8, 0.2])
+        s = mouth.fades(z, (98, 112), lambda f: 0)              # the shot begins and ends there: a cut needs no fade
+        self.assertEqual((sorted(s), set(s.values())), (list(range(98, 112)), {1.0}))
+
+
 class Lips(unittest.TestCase):
     def setUp(self):
+        p = mock.patch.object(mouth, 'Eye', Eye)
+        p.start()
+        self.addCleanup(p.stop)
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.d = t.name
@@ -119,6 +168,28 @@ class Lips(unittest.TestCase):
         want = [110 if (40 <= n < 90 or 120 <= n < 179) and n % 2 else 20 for n in range(180)]
         want[179] = want[178]
         self.assertLess(np.abs(got - want).max(), 8)
+
+    def test_a_mouth_that_came_back_askew(self):
+        f = frames(lambda n: 90 if n % 2 else 60)
+        f[140:151, 200:224, 120:160] = 220
+        self.made(np.concatenate([f[40:90], f[120:180]]))
+        r = self.go(self.back([[40, 90], [120, 180]]))
+        self.assertEqual((r['lips']['ok'], r['lips'].get('askew'), 'unread' in r['lips']), (True, [[140, 150, 8.0]], False), r)
+        got = grey(r['path'])[:, 205:220, 130:150].mean((1, 2))
+        self.assertLess(np.abs(got[139:152] - 20).max(), 8)                 # the source's own mouth
+        self.assertLess(np.abs(got[40:90] - [110 if n % 2 else 80 for n in range(40, 90)]).max(), 8)
+        self.assertLess(np.abs(got[120:123] - [80, 110, 80]).max(), 8)      # and the service's before and after
+        self.assertLess(np.abs(got[176:180] - [80, 110, 80, 110]).max(), 8)
+
+    def test_a_look_that_fails_costs_nothing(self):
+        f = frames(lambda n: 90)
+        self.made(f[40:90])
+        with mock.patch.object(mouth, 'Eye', side_effect=OSError('no net')):
+            r = self.go(self.back([[40, 90]]))
+        self.assertEqual((r['lips']['ok'], r['lips'].get('askew'), r['lips'].get('unread')), (True, [], 'the look failed: OSError'), r)
+        with mock.patch.object(lips, 'LOOKING', -1):
+            r = self.go(self.back([[40, 90]]), 'late')
+        self.assertEqual((r['lips']['ok'], r['lips'].get('unread')), (True, 'no time left at frame 40'), r)
 
     def test_each_person_has_a_clip(self):
         f, part = frames(lambda n: 90), lambda name, *shots: {'made': U + name + '.mp4', 'voice': U + 'A.wav', 'shots': [list(x) for x in shots]}
